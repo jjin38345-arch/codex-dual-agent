@@ -360,3 +360,77 @@ button.unlink:hover{background:var(--warn);border-color:var(--line);color:var(--
 .paired-records .pair-row{color:var(--ink);padding-top:10px}
 .pair-manager .pair-footer{position:sticky;bottom:-22px;background:var(--bg);padding:12px 0;margin:5px 0 -10px}
 @media(max-width:520px){.pair-manager .pair-footer{bottom:-16px}.pair-manager .pair-row .actions{gap:8px}.pair-manager .pair-row{padding-top:11px;padding-bottom:11px}}
+
+/* Unified creation flow. Keep the actions reachable inside a narrow host pane. */
+#dialog.creating{width:min(612px,95vw);max-height:94dvh;padding:18px 24px 12px}
+.creating .dialogtop{margin-bottom:14px}
+.creating #dialogactions{position:sticky;bottom:-12px;background:var(--bg);margin:0 -5px;padding:12px 5px;border-top:1px solid var(--line)}
+.creating #dialogerror:empty{margin:0}
+.create-options,.create-health,.hoststat,.toggles,.pathinput,.native-step,.unfinished,.who,.side-name,.duo{display:flex;align-items:center}
+.create-options{padding:4px;background:var(--chip);border-radius:12px;gap:3px}
+.create-options button{flex:1;font-size:13px;padding:7px 6px;font-weight:500;white-space:normal;line-height:1.35;color:var(--muted)}
+.create-options button[aria-pressed=true]{color:var(--blue);background:var(--bg);box-shadow:0 1px 4px #14315817;font-weight:650}
+.create-health{gap:15px;margin:12px 0 5px;color:var(--muted);font-size:12px}
+.hoststat{gap:5px}.hoststat i{border-radius:50%;width:7px;height:7px;background:#20946b}
+.hoststat.pending i{background:#d48b27}
+.creating #dialogbody label{margin:10px 0}
+.toggles{flex-wrap:wrap;gap:4px 20px}.creating #dialogbody .toggles label{margin:0 0 3px}
+.creating input[type=checkbox]{accent-color:var(--accent);margin:0 6px 2px 0}
+.create-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+.per-side{padding:12px 11px 0;background:var(--tint);border:1px solid var(--line);border-radius:12px;margin:9px 0 2px;min-width:0}
+.per-side:has(+[hidden]),.per-side[hidden]+.per-side{grid-column:1/-1}
+.side-name,.who{gap:8px;font-size:13px}
+.side-name .avatar,.who .avatar{width:23px;height:23px;border-radius:7px;display:grid;place-items:center;font-size:12px}
+.pathinput{gap:6px;margin-top:5px}.pathinput input{flex:1;width:0;min-width:0}.pathinput button{flex:none;border-color:var(--line)}
+#dialogbody .advanced{border-block:1px solid var(--line);margin:5px 0;padding:9px 0;font-size:13px;color:var(--muted)}
+.advanced summary,.auto-step summary{cursor:pointer;color:var(--muted)}
+.creating #dialogbody textarea{min-height:56px;line-height:1.5}
+.consent-note,.project-path{color:var(--muted);font-size:12px;background:var(--tint);padding:10px 12px;border-radius:9px}
+.native-step,.unfinished{padding:15px 0;border-bottom:1px solid var(--line);gap:12px;line-height:1.5}
+.unfinished{padding:10px 12px;background:var(--warn);border-radius:10px;border:0;margin-bottom:12px}
+.native-step>div:nth-child(2),.unfinished>span{flex:1;min-width:0}.native-step small,.unfinished small{display:block;color:var(--muted);overflow-wrap:anywhere}
+.pairing-progress p{margin:14px 0;font-size:13px}.pairing-progress .project-path{user-select:all}
+.mast nav{min-width:0;overflow-x:auto;max-width:100%}
+#workspace[data-tab=auto] .central{min-width:0}
+.auto-top,.process{gap:8px;margin:4px 0 12px}
+.workgroup{margin-bottom:25px}
+.auto-step{padding:15px 17px;border:1px solid var(--line);border-radius:14px;background:var(--bg);min-width:0;overflow-wrap:anywhere}
+.auto-step .step-title{margin:10px 0 7px;font-size:14px;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere}
+.auto-step .row{gap:6px;flex-wrap:wrap}.auto-step.main-step{background:linear-gradient(145deg,var(--tint),var(--bg) 72%)}
+.auto-step.main-step .step-title{font-size:16px}
+.auto-step details{font-size:12px;margin:12px 0 2px}
+.auto-step .step-line{display:grid;grid-template-columns:minmax(65px,100px) 1fr;column-gap:9px;font-size:13px;margin:7px 0}
+.step-line>span{font-size:12px;color:var(--muted)}.step-line>div{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.auto-step .actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.auto-step .actions button{font-size:12px;padding:5px 9px}
+.dependencies,.step-reason,.process span{font-size:12px;color:var(--muted)}.dependencies button{padding:1px 4px}
+.auto-step .step-reason{padding:6px 10px;color:var(--gold);background:var(--warn);border-radius:7px;margin:7px 0}
+.process{margin:18px 0 5px}.workgroup progress{display:block;width:100%;height:6px;border:0;border-radius:10px;overflow:hidden;accent-color:var(--accent);margin:0 0 15px}
+.workgroup progress::-webkit-progress-bar{background:var(--track)}.workgroup progress::-webkit-progress-value{background:var(--accent)}
+.step-list,#workspace[data-tab=tasks] #view{display:grid;gap:11px;align-content:start}
+.auto-empty{padding:45px 20px;border:1px dashed var(--line);border-radius:16px;text-align:center}
+.auto-empty h3{margin:12px auto 6px}.auto-empty p{font-size:13px;color:var(--muted)}.duo{justify-content:center;gap:5px}
+@media(max-width:1210px){.mast nav button{padding:6px 9px}}
+@media(max-width:760px){
+ .mast nav button{padding:6px 8px}
+ .mast nav{border-radius:14px;flex-wrap:wrap;row-gap:3px}
+ .mast nav button{flex:1 0 20%;padding:5px 2px}
+}
+@media(max-width:520px){
+ #dialog.creating{padding:14px 15px 12px}.create-grid{column-gap:9px}
+ #individual,.advanced .create-grid{grid-template-columns:minmax(0,1fr)}
+ .create-options button{font-size:12px;padding:6px 1px;white-space:normal}
+ .creating #dialogbody label{margin:8px 0}.creating #dialogbody .toggles label{margin:2px 0}
+ .auto-step{padding:12px}.auto-step .step-line{display:block}.auto-step .step-line>span{display:block;margin-bottom:2px}
+ .who{font-size:12px}.auto-step .step-title{font-size:13px}.auto-step .row{gap:4px}
+ .native-step{gap:7px}.native-step .avatar{width:26px;height:26px}
+}
+
+#dialogbody #existingReview:not([hidden]){background:var(--tint);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;margin-top:10px}
+#existingReview>div{margin-top:5px;color:var(--muted);overflow-wrap:anywhere}
+#dialogbody .matched-id{font-size:11px;color:var(--blue);display:block;overflow-wrap:anywhere;padding-bottom:6px}
+#dialogbody .matched-id:empty{display:none}
+#dialogbody #projects label{margin-top:0}
+#dialogbody #projects select{overflow:hidden;text-overflow:ellipsis}
+#dialogbody .create-options button[aria-pressed=true]{border:1px solid var(--line)}
+@media(max-width:440px){#projects.create-grid{grid-template-columns:minmax(0,1fr)}}

@@ -178,7 +178,7 @@ class Library:
         with database(self.index, write=False) as db:
             return {s: self.resolve(db, s, args.get(s)) for s in SIDES}
 
-    def pair(self, args):
+    def pair(self, args, *, creation="", evidence=None):
         # Only a local, deliberate panel/CLI action can approve pairing.
         need(args.get("confirm") is True, "配对前请确认双方会话和本地归档范围")
         ids = self.preview(args)
@@ -194,6 +194,12 @@ class Library:
         readonly = args.get("readonly", [])
         need(isinstance(readonly, list) and all(isinstance(v, str) and v for v in readonly),
              "只读区域格式无效")
+        lead, handoff = args.get("lead","codex"), args.get("handoff","selected")
+        need(lead in SIDES and handoff in ("selected","local","draft"),"请核对牵头方和交接方式。")
+        from .files import relative
+        paths = args.get("deliverables",[])
+        need(isinstance(paths,list) and len(paths)<=100,"请逐行填写允许交接的文件。")
+        paths = [relative(x) for x in paths]
         with database(self.index) as idx:
             for s in SIDES:
                 need(self.resolve(idx, s, args.get(s)) == ids[s], "配对码已更新")
@@ -205,7 +211,9 @@ class Library:
             for sub in ("artifacts", "checkpoints", "exports"):
                 (path / sub).mkdir(parents=True, exist_ok=True)
             meta = {"id": rid, "name": name, "mode": mode, "state": "active", "epoch": 1,
-                    "created": now(), "lead": "codex", "readonly": readonly, "schema": 4}
+                    "created": now(), "lead": lead, "readonly": readonly, "schema": 4,
+                    "handoff":handoff, "deliverables":paths, "creation":creation, "native":evidence or {},
+                    "strictFiles":bool(creation or args.get("strictFiles"))}
             with database(path / "conversation.db") as db:
                 schema(db, ROOM)
                 try:
@@ -217,7 +225,7 @@ class Library:
                 for s in SIDES:
                     db.execute("INSERT INTO peers(side,session,root,ref) VALUES(?,?,?,?)",
                                (s, ids[s], roots[s], "cda4_" + token(18)))
-                emit(db, "panel", "pair", "已配对两个已有聊天，历史仅供参考。")
+                emit(db, "panel", "pair", "已确认两端聊天，本地历史仅供参考。")
             idx.execute("INSERT INTO rooms VALUES(?,?,?,?,?,1)", (rid, name, *ids.values(), meta["created"]))
         return meta
 

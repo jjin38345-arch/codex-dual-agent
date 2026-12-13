@@ -111,12 +111,23 @@ def version(db, rel, tid, actor, sha, note):
                       (rel,tid,actor,sha,now(),note)).lastrowid
 
 
+def check_handoff(meta,rel):
+    need(meta.get("handoff")!="local","当前共享会话仅允许各自本地编辑。")
+    allowed=meta.get("deliverables",[])
+    if allowed or meta.get("creation") or meta.get("strictFiles"):
+        need(rel in allowed,"请先在项目设置中列出允许交接的具体文件。")
+
+
 def claim(db, folder, actor, a):
     need(actor in SIDES, "请通过已授权的客户端登记文件")
     tid = a.get("task")
     t = detail(db,tid)
     require_rev(t,a)
     need(t["owner"] == actor and t["stage"] in ("assigned","running"), "任务未授权当前执行方写入")
+    from .agenda import auto, spec, choose
+    if auto(t):
+        need(t["stage"]=="running" and (t["parent"] or spec(t).get("integrating")), "仅已开始的执行步骤可以写入。")
+        need(not t["parent"] or choose(db,spec(t),actor)["ready"],"当前能力与任务要求不匹配。")
     if t["parent"]:
         need(detail(db,t["parent"])["stage"] in ("assigned","running"), "上级任务已暂停")
     rel, action = relative(a.get("path")), a.get("action","claim")
@@ -124,6 +135,10 @@ def claim(db, folder, actor, a):
     dirs = roots(db)
     p = checked(dirs[actor], rel, meta["readonly"])
     other_root = dirs[opposite(actor)]
+    if a.get("sync") and other_root and other_root!=dirs[actor]:
+        check_handoff(meta,rel)
+    if meta.get("handoff")=="local" or ((meta.get("creation") or meta.get("strictFiles")) and rel not in meta.get("deliverables",[])):
+        other_root = ""
     mirror = checked(other_root, rel, meta["readonly"]) if other_root else None
     entry = one(db, "SELECT * FROM files WHERE path=?", rel)
     active = entry and entry["state"] == "claimed" and entry["expires"] > now()
@@ -150,6 +165,7 @@ def claim(db, folder, actor, a):
                        (rel,tid,actor,meta["epoch"],t["rev"],sha,other,now()+LEASE,vid,"claimed",sha,now()))
             emit(db,actor,"claim","已领取文件 " + rel,task=tid)
         ret = one(db, "SELECT * FROM files WHERE path=?",rel)
+        ret["requireDraft"] = meta.get("handoff")=="draft" or p.suffix.lower() in OFFICE
         ret["draft"] = str(draft_path(dirs[actor],meta["id"],actor,rel))
         return ret
     need(active and owned, "文件所有权已变更或租约到期")
@@ -160,6 +176,8 @@ def claim(db, folder, actor, a):
     elif action == "commit":
         need(a.get("base") == entry["base"], "缺少本次领取的基线哈希")
         draft = draft_path(dirs[actor],meta["id"],actor,rel)
+        need(a.get("draft") or (meta.get("handoff")!="draft" and p.suffix.lower() not in OFFICE),
+             "请使用独立修订副本提交。")
         src = draft if a.get("draft") else p
         sha = digest(src)
         need(sha != "-", "未找到修订文件")
@@ -211,7 +229,7 @@ def guard_write(db, actor, filenames, cwd):
              and q["epoch"]==meta["epoch"] and q["stage"] in ("assigned","running")
              and q["revision"]==q["rev"], "请先用 room_claim 领取该文件或使用已授权的独立修订副本")
         if not is_draft:
-            need(source.suffix.lower() not in OFFICE, "Office 文件请先写入专用修订副本")
+            need(source.suffix.lower() not in OFFICE and meta.get("handoff")!="draft", "请先写入专用修订副本")
             need(digest(source) == q["hash"], "外部版本已改变，请核对修改后另存草稿")
 
 

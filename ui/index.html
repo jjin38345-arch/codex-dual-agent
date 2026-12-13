@@ -33,7 +33,7 @@
       <button class="icon" id="openRail" data-do="rooms" data-icon="rail" aria-label="打开会话侧栏" title="打开会话侧栏"></button>
       <div class="logo"><img src="/mark.svg" alt=""><span id="pageTitle">协作中心</span></div>
       <nav id="tabs" aria-label="视图" hidden>
-        <button data-tab="overview">概览</button><button data-tab="chat">共同会话</button><button data-tab="tasks">任务</button>
+        <button data-tab="overview">概览</button><button data-tab="chat">共同会话</button><button data-tab="auto">自主协作</button><button data-tab="tasks">任务</button>
         <button data-tab="files">文件</button><button data-tab="decisions">决策</button>
         <button data-tab="history">历史</button><button data-tab="settings">设置</button>
       </nav>
@@ -46,7 +46,7 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5h7l2 2h9v12H3z"/></svg>
         <span id="title">项目列表</span><span>⌄</span></button>
       <button class="icon" id="topMenu" data-do="currentMenu" data-icon="more" aria-label="当前共享会话操作" aria-haspopup="menu" title="会话操作" hidden></button>
-      <div class="space"><span id="subtitle">连接两端已有聊天</span></div>
+      <div class="space"><span id="subtitle">创建或连接两端聊天</span></div>
       <div class="tools" id="tools" hidden>
         <label class="mode" id="modeBox">协商 <select id="mode" aria-label="协商模式">
           <option value="auto">自动判断</option><option value="always">始终协商</option><option value="off">关闭协商</option>
@@ -60,8 +60,8 @@
     <div class="blank" id="welcome">
       <div class="welcomeart" aria-hidden="true"><i>C</i><b>⟷</b><i>A</i></div>
       <h2>让两个聊天一起工作</h2>
-      <p>配对一个 Codex 聊天和一个 Antigravity 聊天。<br>在这里查看共同记录、分配工作、核对交付。</p>
-      <button class="primary" data-do="pair">＋　配对已有聊天</button>
+      <p>一次新建两端聊天，或选择已有聊天。<br>在这里查看共同记录、分配工作、核对交付。</p>
+      <button class="primary" data-do="pair">＋　新建共享会话</button>
       <button class="quiet" data-do="oldPairs">管理配对</button>
       <button class="quiet" data-do="showArchived" id="seeArchived" hidden>查看已归档</button>
       <p class="hint">只在本机保存。可随时取消配对，原聊天保持独立。</p>

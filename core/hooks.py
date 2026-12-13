@@ -120,7 +120,16 @@ def handle(side, event, payload, lib=None):
             db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
             return {}
         db.execute("UPDATE peers SET hook_seen=?,last_seen=? WHERE side=?",(now(),now(),side))
+        command=""
+        if event in ("UserPromptSubmit","PreInvocation") and not marker:
+            from .intent import trigger
+            command=trigger(db,side,message,payload)
         info = hint(db,side,reset=reset,notice=notice,model_changed=changed)
+        if command:
+            if not info:
+                meta=get(db,"room")
+                info=f"[CDA4-CONTEXT] room={rid} ref={peer['ref']} epoch={meta['epoch']}。"
+            info+=" "+command
     if not info:
         return {}
     if side=="agy":

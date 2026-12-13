@@ -50,6 +50,9 @@ def relative_files(root):
 
 
 def busy(lib):
+    from .creation import busy as creating
+    if creating(lib):
+        return "正在创建配对会话"
     for item in lib.list():
         with lib.connect(item["id"],False) as db:
             if scalar(db,"SELECT 1 FROM tasks WHERE stage='running' LIMIT 1") or scalar(
@@ -152,7 +155,7 @@ root=tk.Tk()
 root.withdraw()
 root.attributes('-topmost',True)
 try:
-    print(filedialog.askdirectory(parent=root,title='选择协作数据文件夹',initialdir=sys.argv[1]))
+    print(filedialog.askdirectory(parent=root,title='选择本地文件夹',initialdir=sys.argv[1]))
 finally:
     root.destroy()
 """

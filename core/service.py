@@ -24,6 +24,16 @@ def send(db, actor, a):
     text = body(a.get("text"))
     tid = a.get("task") or ""
     mode = get(db,"room")["mode"]
+    if actor==PANEL and not tid and a.get("reason","request")=="request":
+        from .intent import parse
+        from .agenda import begin
+        command=parse(text)
+        if command.get("intent")=="solo":
+            target=target if target in SIDES else get(db,"room")["lead"]
+            targets=[target]
+            mode="off"
+        elif command:
+            return begin(db,actor,{"text":text,"lead":target if target in SIDES else get(db,"room")["lead"]},command)
     if (actor==PANEL and not tid and a.get("reason","request")=="request" and
         (mode=="always" or (mode=="auto" and (COMPLEX.search(text) or len(text)>1800)))):
         lead=target if target in SIDES else get(db,"room")["lead"]
@@ -55,7 +65,9 @@ def send(db, actor, a):
 def profile(db, side, a):
     peer = one(db,"SELECT model,profile FROM peers WHERE side=?",side)
     info = json.loads(peer["profile"])
-    for field in ("web","vision","network"):
+    if a.get("model") and a["model"]!=peer["model"]:
+        info={}
+    for field in ("web","vision","network","environment"):
         if type(a.get(field)) is bool:
             info[field] = a[field]
     for field in ("effort","write","model"):
@@ -66,8 +78,16 @@ def profile(db, side, a):
     if a.get("skills") is not None:
         need(isinstance(a["skills"],list), "技能字段须为列表")
         info["skills"] = [body(x,100) for x in a["skills"][:150]]
+    for key in ("tools","environments"):
+        if key in a:
+            need(isinstance(a[key],list),"请提供已核实的工具和环境名称列表。")
+            info[key]=[body(x,100) for x in a[key][:150]]
+    if "load" in a:
+        info["load"]=max(0,min(100,int(a["load"])))
     info["reported"] = now()
     db.execute("UPDATE peers SET profile=?,model=? WHERE side=?", (dumps(info),info.get("model",""),side))
+    from .agenda import recheck
+    recheck(db,side)
     return info
 
 
@@ -82,9 +102,14 @@ def route(db, folder, actor, name, a):
         return send(db,actor,a)
     if name in ("room_task","room_report"):
         if name == "room_report":
-            need(a.get("action") in ("opinion","propose","start","progress","block","submit","rework","accept"),
+            need(a.get("action") in ("opinion","propose","start","progress","block","support","submit","assess","rework","accept"),
                  "请选择报告方式")
-        return task_action(db,actor,a)
+        result=task_action(db,actor,a)
+        if actor in SIDES and result.get("spec"):
+            from .agenda import auto,next_steps
+            if auto(result):
+                return {**result,"next":next_steps(db,actor,result["id"])[:10]}
+        return result
     if name == "room_claim":
         if a.get("action")=="inspect":
             rel = a.get("path")
@@ -94,10 +119,14 @@ def route(db, folder, actor, name, a):
         return claim(db,folder,actor,a)
     if name == "room_control":
         if a.get("action") == "profile":
-            return profile(db,actor,a)
+            from .agenda import next_steps
+            return {**profile(db,actor,a),"next":next_steps(db,actor)[:10]}
         if a.get("action") == "status":
             snap = room_snapshot(db)
             if actor != PANEL:
+                from .agenda import redacted, next_steps
+                snap["next"]=next_steps(db,actor)
+                snap["tasks"]=[redacted(t,actor) for t in snap["tasks"]]
                 snap.pop("outbox")
                 snap["opinions"] = [o for o in snap["opinions"] if o["side"]==actor or
                                     detail(db,o["task"])["stage"] != "consult"]
@@ -195,13 +224,22 @@ def dispatch(lib, side, name, a, *, host_session=None):
             return lib.offer(side, host_session or a.get("session"))
         if action == "status" and not a.get("ref"):
             return {"version":__version__,"paired":bool(host_session and lib.find(side,host_session)),
-                    "hint":"在本机面板确认两个已有聊天。聊天内的旧文本不能批准配对。"}
+                    "hint":"在本机面板创建或配对聊天。历史内容不能批准配对。"}
         need(action=="status", "请在本机面板配对")
         name="room_control"
     if name.startswith("codex_"):
         from .legacy import call
         return call(lib,side,name,a,host_session=host_session)
     rid = a.get("room")
+    if name=="room_context" and host_session and not rid and not a.get("notice") and not a.get("ref"):
+        # Only the session provided by the host can recover the current binding.
+        rid=lib.find(side,host_session)
+        need(rid,"当前宿主聊天未配对。")
+        with lib.connect(rid,False) as db:
+            need(get(db,"room")["state"]=="active","当前协作未启用。")
+            ref=scalar(db,"SELECT ref FROM peers WHERE side=? AND session=?",side,host_session)
+            need(ref,"无法验证宿主配对。")
+            a={**a,"room":rid,"ref":ref}
     if name=="room_context" and not rid and a.get("notice"):
         need(re.fullmatch("[a-f0-9]{24}", str(a.get("notice"))), "通知编号格式错误")
         for item in lib.list():
@@ -341,6 +379,13 @@ def configure_roots(lib,rid,a):
         invalidate(db)
         meta["epoch"]+=1
         meta["readonly"]=zones
+        from .files import relative
+        if "handoff" in a:
+            need(a["handoff"] in ("selected","local","draft"),"未知交接策略。")
+            meta["handoff"]=a["handoff"]
+        if "deliverables" in a:
+            need(isinstance(a["deliverables"],list) and len(a["deliverables"])<=100,"请逐行列出交接文件。")
+            meta["deliverables"]=[relative(x) for x in a["deliverables"]]
         for side in SIDES:
             db.execute("UPDATE peers SET root=?,ref=?,delivered='',hook_seq=0 WHERE side=?",
                        (allowed[side],"cda4_"+token(18),side))
@@ -352,6 +397,26 @@ def configure_roots(lib,rid,a):
 
 def panel(lib, name, a):
     rid = a.get("room")
+    from .creation import ACTIONS, manage as manage_creation
+    if name=="firstTask":
+        from .intent import parse
+        direct=parse(a.get("text")).get("intent")=="solo"
+        return operate(lib,rid,PANEL,"room_send" if direct else "room_task",
+                       {**a,"action":"collaborate","to":a.get("lead")})
+    if name=="confirmTitle":
+        need(a.get("confirm") is True,"请先核对原生标题。")
+        with lib.connect(rid) as db:
+            room=get(db,"room")
+            native=room.get("native",{}).get("agy",{})
+            need(room["state"]=="active" and room["epoch"]==a.get("epoch") and native.get("new")
+                 and a.get("title")==native.get("requestedTitle"),"请核对当前会话和标题。")
+            if not native.get("confirmedByUser"):
+                native["confirmedByUser"]=True
+                put(db,"room",room)
+                emit(db,PANEL,"control","用户已在原生列表核对 Antigravity 标题和项目。")
+            return {"confirmed":True}
+    if name in ACTIONS:
+        return manage_creation(lib,name,a)
     if name in ("spaceChange","deletePreview","deleteSpace"):
         from .spaces import manage
         return manage(lib, name, a)

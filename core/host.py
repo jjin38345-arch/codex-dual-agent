@@ -263,6 +263,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def pump(server):
     lib, sidecar = server.lib, server.sidecar
     tick = 0
+    recovery = {}
+    def recover(rid):
+        from .delivery import recover_queue
+        try:
+            recover_queue(lib,rid,progress=lambda:setattr(server,"seen",now()))
+        except (OSError,ValueError):
+            return
+
     while not server.done.is_set():
         try:
             if not OFFLINE and not sidecar and tick%300==0:
@@ -271,7 +279,7 @@ def pump(server):
             if sidecar and tick%5==0:
                 atomic(home()/"sidecar.json",dumps({"time":now(),"data":str(lib.root),"version":__version__,
                        "agentapi":bool(agentapi() and os.environ.get("ANTIGRAVITY_LS_ADDRESS")),
-                       "ui":bool(server.sdk)}))
+                       "ui":bool(server.sdk),"build":os.environ.get("CDA_BUILD","")}))
                 ensure_host(lib)
             if not sidecar and now()-server.seen>600:
                 server.done.set()
@@ -291,6 +299,14 @@ def pump(server):
                 if not OFFLINE and (not sidecar or os.environ.get("ANTIGRAVITY_LS_ADDRESS")):
                     try:
                         deliver(lib,rid,target,sidecar=sidecar)
+                        if not sidecar and tick%5==0 and (rid not in recovery or not recovery[rid].is_alive()):
+                            with lib.connect(rid,False) as db:
+                                due=scalar(db,"SELECT 1 FROM outbox o JOIN meta m ON m.key='resume:'||o.id "
+                                           "WHERE o.target='codex' AND o.state='queued' AND "
+                                           "json_extract(m.value,'$.tried')=0 AND json_extract(m.value,'$.due')<=?",now())
+                            if due:
+                                recovery[rid]=threading.Thread(target=recover,args=(rid,),daemon=True)
+                                recovery[rid].start()
                         problems.pop("relay",None)
                     except Exception as ex:
                         problems["relay"] = "待投递：" + type(ex).__name__
@@ -326,6 +342,9 @@ def serve(lib,sidecar=False):
                                "version":__version__}))
         worker = threading.Thread(target=pump,args=(server,),daemon=True)
         worker.start()
+        if not OFFLINE:
+            from .creation import run as creation_loop
+            threading.Thread(target=creation_loop,args=(server,),daemon=True).start()
         server.timeout=.6
         try:
             while not server.done.is_set():

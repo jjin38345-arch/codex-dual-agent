@@ -83,6 +83,8 @@ def deliver(lib, rid, side, *, sidecar=False, send=send_native):
         changed = db.execute("UPDATE outbox SET state=?,detail=?,updated=?,after=? "
                              "WHERE id=? AND state='sending'",
                              (state, detail, now(), now()+min(60, 2**min(row["tries"]+1, 6)), row["id"]))
+        if changed.rowcount and valid(db,row) and target_failed_resume(side,state,detail):
+            schedule_resume(db,row)
         if changed.rowcount and valid(db, row) and (state != "waiting" or row["tries"] == 0):
             emit(db, "bridge", "delivery", detail, task=row["task"],
                  detail={"id":row["id"],"target":side,"state":state})
@@ -94,3 +96,76 @@ def pending(db, side):
                 "substr(e.text,1,1100) text FROM outbox o JOIN events e ON e.seq=o.seq "
                 f"WHERE o.target=? AND o.state IN {OPEN} AND o.epoch=? ORDER BY o.created LIMIT 15",
                 side, get(db, "room")["epoch"])
+
+
+def target_failed_resume(side,state,detail):
+    return side=="codex" and state=="queued" and detail=="已排队，宿主未确认唤醒"
+
+
+def schedule_resume(db, row):
+    """Queue success is not delivery. One metadata-only wake per fresh queue item."""
+    from .base import put
+    if row["target"]=="codex":
+        put(db,"resume:"+row["id"],{"due":now()+7,"tried":False})
+
+
+def recover_queue(lib,rid,*,rpc_server=None,sleep=None,progress=None):
+    """Consume a failed --resume without sending, cloning, or replaying the prompt."""
+    from .base import put, Problem
+    from .native import server, same_path
+    import time
+    sleep=sleep or time.sleep
+    rpc_server=rpc_server or server
+    with lib.connect(rid,False) as db:
+        if get(db,"room")["state"]!="active":
+            return
+        candidates=rows(db,"SELECT * FROM outbox WHERE target='codex' AND state='queued' ORDER BY created")
+        todo=[r for r in candidates if get(db,"resume:"+r["id"],{}).get("due",float("inf"))<=now() and
+              not get(db,"resume:"+r["id"],{}).get("tried") and valid(db,r)]
+        if not todo:
+            return
+    with lib.connect(rid) as db:
+        peer=one(db,"SELECT session,root FROM peers WHERE side='codex'")
+        pending_ids=[]
+        for row in todo:
+            key="resume:"+row["id"]
+            q=one(db,"SELECT * FROM outbox WHERE id=?",row["id"])
+            if q and q["state"]=="queued" and valid(db,q) and not get(db,key,{}).get("tried"):
+                put(db,key,{"tried":True,"at":now()})
+                pending_ids.append(q["id"])
+        if not pending_ids:
+            return
+    uid=peer["session"]
+    note="宿主仍未确认唤醒，请打开原聊天查看。没有重复发送。"
+    try:
+        with rpc_server(None) as rpc:
+            thread=rpc.call("thread/read",threadId=uid,includeTurns=False)["thread"]
+            if thread["id"]!=uid or thread.get("ephemeral") or (
+                    peer["root"] and not same_path(thread["cwd"],peer["root"])):
+                raise Problem("工作区或线程已变化，请在客户端核对。")
+            with lib.connect(rid,False) as db:
+                if not any(r["id"] in pending_ids and valid(db,r) for r in rows(
+                        db,"SELECT * FROM outbox WHERE target='codex' AND state='queued'")):
+                    return
+            result=rpc.call("thread/resume",threadId=uid,excludeTurns=True)
+            need(result["thread"]["id"]==uid,"未恢复指定线程。")
+            # Keep the stdio connection until the host completes its own pending turn.
+            # No turn/start, user input, or permission approval is generated here.
+            active=False
+            for _ in range(43200):
+                if progress:
+                    progress()
+                sleep(1.5 if not active else 4)
+                info=rpc.call("thread/read",threadId=uid,includeTurns=False)["thread"]
+                state=(info.get("status") or {}).get("type")
+                if state=="active":
+                    active=True
+                elif active or _>=7:
+                    break
+    except Exception as exc:
+        if isinstance(exc,Problem):
+            note=str(exc)
+    with lib.connect(rid) as db:
+        for oid in pending_ids:
+            db.execute("UPDATE outbox SET detail=?,updated=? WHERE id=? AND state='queued'",(note,now(),oid))
+    return len(pending_ids)

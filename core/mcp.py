@@ -17,20 +17,20 @@ TASK = MUT + " action task rev text"
 NAMES = {
 "room_pair":("打开本机面板、从当前聊天生成十分钟一次性配对码或检查配对状态。",
              "action session "+DEFAULTS,"panel code status"),
-"room_context":("首次收到 [CDA4] 用 notice 获取上下文，否则传 room 和 ref。返回 epoch 与后续请求地址。",
+"room_context":("首次收到 [CDA4] 用 notice，否则传 room 和 ref。宿主提供当前已配对会话时可空参恢复，按 next 执行本人步骤。",
                 "room ref notice task recover",""),
 "room_search":("查可见历史。按 seq 及 offset 分段读，按 task、时间、来源或关键词搜索。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),
 "room_send":("发给对端，update 仅归档。需要答复用 question、reply 或 review。",MUT+" to text reason task rev",""),
-"room_task":("发起、转交、改派、重新协商、取消或查看任务。所有更新须传任务版本 rev。",
-             TASK+" lead owner parent goal constraints verification cost complex scopeChange",
-             "create status start assign transfer cancel retry replan"),
+"room_task":("用户要求共同完成时用 collaborate。先查 next 避免重复。recover 恢复，decompose 用 steps 细化，修改传 task 和 rev。",
+             TASK+" lead owner parent goal constraints verification cost complex scopeChange steps",
+             "collaborate recover decompose create status start assign transfer cancel retry replan"),
 "room_claim":("领取项目相对路径。使用返回的 base 和草稿路径，提交须包含本次文件 SHA-256。",
               MUT+" action task rev path base hash note draft sync","inspect claim renew commit release"),
-"room_report":("提交独立意见、汇总提案、进度、阻塞、交付或复审。提案还须列出分歧、成本、风险、验收。",
-               TASK+" differences cost risks verification","opinion propose start progress block submit rework accept"),
+"room_report":("自主任务 submit 写证据 verification。复核先 assess，再 accept 或 rework，均传 text 与 verification。block 说明 cause。",
+               TASK+" differences cost risks verification cause","opinion propose start progress block support submit assess rework accept"),
 "room_control":("查看任务与能力，记录或撤回决定、暂停协作。用户审批、恢复、解绑只在面板进行。",
-                MUT+" action task text decision model effort window vision web network write skills",
+                MUT+" action task text decision model effort window vision web network write skills tools load environments environment",
                 "status decision invalidate pause profile"),
 "codex_doctor":("检查双端插件、Sidecar 和本地服务，不读取聊天。","codexHome sessionsDir",""),
 "codex_probe":("读取配对线程最近报告的能力。",DEFAULTS+" threadId allowlist conversationId sessionsDir",""),
@@ -46,13 +46,14 @@ NAMES = {
                DEFAULTS+" threadId taskId allowlist stateDir waitSeconds idleTimeoutSeconds pollInterval anyTurn sessionsDir",""),
 "codex_peek":("查看配对线程最近可见消息。",DEFAULTS+" threadId allowlist lines sessionsDir","")
 }
-TYPES = {"integer":"rev epoch seq offset length limit after before decision lines window",
+TYPES = {"integer":"rev epoch seq offset length limit after before decision lines window load",
          "number":"from to waitSeconds idleTimeoutSeconds pollInterval",
-         "boolean":"recover versions complex scopeChange draft sync includeLocks apply noBackup noWait force anyTurn vision web network",
-         "array":"skills paths files readonlyZones"}
+         "boolean":"recover versions complex scopeChange draft sync includeLocks apply noBackup noWait force anyTurn vision web network environment",
+         "array":"skills tools environments paths files readonlyZones steps"}
 REQUIRED = {"room_send":["text"],"room_report":["action","task","rev"],"room_task":["action"],
             "room_control":["action"],"room_claim":["action","path"],"room_pair":["action"]}
 ENUMS = {"to":["codex","agy"],"lead":["codex","agy"],"owner":["codex","agy"],
+         "cause":["capability","failure","blocked"],
          "reason":["update","question","reply","review","blocked","request"]}
 
 
@@ -65,6 +66,12 @@ def tools():
             entry={"type":typ}
             if typ=="array":
                 entry["items"]={"type":"string"}
+            if key=="steps":
+                fieldspec={k:{"type":"string"} for k in ("key","text","output","input","verification","preferred")}
+                fieldspec["preferred"]["enum"]=["codex","agy"]
+                fieldspec.update({k:{"type":"array","items":{"type":"string"}} for k in ("after","requires","skills")})
+                entry["items"]={"type":"object","properties":fieldspec,"additionalProperties":False,
+                                "required":["key","text","output","verification","after"]}
             if key=="action" and actions:
                 entry["enum"]=actions.split()
             if key in ENUMS:

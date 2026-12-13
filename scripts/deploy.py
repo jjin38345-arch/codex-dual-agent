@@ -152,6 +152,8 @@ class Install:
         self.backups=self.app/"backups"
         self.python=self.app/"venv"/("Scripts/python.exe" if os.name=="nt" else "bin/python")
         self.environment={"CDA_HOME":str(self.app),"CDA_DATA":str(self.data),"CODEX_HOME":str(self.cdx)}
+        if self.cli and Path(self.cli).suffix.lower() not in (".cmd",".bat"):
+            self.environment["CDA_CODEX_CLI"]=str(Path(self.cli).resolve())
         if self.lab:
             self.environment.update(CDA_OFFLINE="1",CDA_TEST_LAB=str(self.lab),ANTIGRAVITY_APP_DATA_DIR=os.getenv("ANTIGRAVITY_APP_DATA_DIR"))
 

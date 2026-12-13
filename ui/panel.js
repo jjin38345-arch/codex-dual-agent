@@ -10,7 +10,8 @@ const labels = {
   pair:'配对',delivery:'投递',receipt:'回执',question:'提问',reply:'回复',request:'消息',update:'同步',
   progress:'进展',claim:'编辑登记',control:'会话',result:'交付',rework:'返工',approved:'已批准',analysis_summary:'调查结论',
   reassign:'分工变更',sync:'同步',withdraw:'撤回',claimed:'编辑中',released:'已释放',committed:'已提交',
-  archive:'归档',restore:'移出归档'
+  archive:'归档',restore:'移出归档',checking:'待核实能力',manual:'人工接管',compare:'核对结论',assess:'独立复核',
+  autonomy:'自主分工',check:'待核实',evidence:'复核依据',final:'最终交付',handover:'任务接管',support:'支援请求',integrate:'整合',transfer:'转交牵头',plan:'步骤调整'
 };
 const phase = key => labels[key]||key;
 const dt = ts => ts? new Date(ts*1000).toLocaleString('zh-CN',{hour12:false,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'尚无';
@@ -49,7 +50,8 @@ const inform=message=>{
 };
 function dialog(title,html,ok='',action=null){
   $('ok').classList.remove('destructive');
-  $('dialog').classList.remove('pair-manager');
+  $('dialog').classList.remove('pair-manager','creating');
+  $('dialogbody').oninput=null;
   $('dialogactions').querySelector('[data-do="close"]').textContent='取消';
   $('dialogtitle').textContent=title;
   $('dialogbody').innerHTML=html;
@@ -65,8 +67,8 @@ $('dialogform').onsubmit=async e=>{
   busy=true;$('ok').disabled=true;
   const action=modalAction;
   try{
-    await action(Object.fromEntries(new FormData(e.target)));
-    if(action===modalAction)$('dialog').close();
+    const close=await action(Object.fromEntries(new FormData(e.target)));
+    if(close!==false&&action===modalAction)$('dialog').close();
   }catch(err){inform(err.message)}
   finally{busy=false;$('ok').disabled=false}
 };
@@ -96,7 +98,7 @@ async function choose(id){
   $('tabs').hidden=!id;
   document.querySelector('.top').hidden=false;
   $('view').replaceChildren();$('right').replaceChildren();$('notice').hidden=true;$('compose').hidden=true;
-  if(!id){$('pageTitle').textContent='开始协作';$('title').textContent='共享会话';$('subtitle').textContent='选择两个已有聊天开始协作';return}
+  if(!id){$('pageTitle').textContent='开始协作';$('title').textContent='共享会话';$('subtitle').textContent='新建配对或连接已有聊天';return}
   await refresh(true);
   watch(waiting);
 }
@@ -163,7 +165,7 @@ function summary(){
   const events=room.outbox.slice(0,4);
   return '<section class="sect"><div class="row"><h3>两端同步</h3>'+btn('syncInfo','详情','','link')+'</div>'+room.peers.map(peerView).join('')+'</section>'+
     '<section class="sect"><div class="row"><h3>当前分工 · '+todo.length+'</h3>'+btn('tasks','查看全部','','link')+'</div>'+
-    (todo.slice(0,4).map(t=>'<button class="taskmini" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage)+'　'+names[t.owner]+'<span>'+esc(t.text)+'</span></button>').join('')||'<p class="minor">没有未完成的分工</p>')+'</section>'+
+    (todo.slice(0,4).map(t=>'<button class="taskmini" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage==='waiting'?'待前置':t.stage)+'　'+names[t.owner]+'<span>'+esc(t.text)+'</span></button>').join('')||'<p class="minor">没有未完成的分工</p>')+'</section>'+
     '<section class="sect"><h3>投递记录</h3>'+(events.map(m=>'<div class="row minor">'+names[m.target]+' '+tag(m.state)+'</div><div class="minor">'+esc(m.detail)+'</div>').join('<br>')||'<p class="minor">暂无通知</p>')+'</section>';
 }
 function message(m){
@@ -176,6 +178,7 @@ function message(m){
     (m.next?btn('read','展开原文',m.seq,'link'):'')+'</div></article>';
 }
 function taskView(t){
+  if(taskSpec(t).auto)return autoCard(t);
   const id=esc(t.id), can=room.state==='active'&&activeTask(t);
   let ops='';
   if(can){
@@ -187,7 +190,7 @@ function taskView(t){
   }
   const opinions=room.opinions.filter(o=>o.task===t.id).map(o=>'<p class="minor">'+names[o.side]+' · '+esc(o.text)+'</p>').join('');
   const specification=Object.entries(JSON.parse(t.spec||'{}')).map(([k,v])=>'<p class="minor">'+esc(({verification:'验收',cost:'成本',constraints:'约束',goal:'目标'})[k])+'　'+esc(v)+'</p>').join('');
-  return '<article class="card" id="task-'+id+'"><div class="row">'+tag(t.stage)+'<small>'+id+' · v'+t.rev+'</small></div><p>'+esc(t.text)+'</p>'+
+  return '<article class="card" id="task-'+id+'"><div class="row">'+tag(t.stage==='waiting'?'待前置':t.stage)+'<small>'+id+' · v'+t.rev+'</small></div><p>'+esc(t.text)+'</p>'+
     '<div class="minor">牵头 '+names[t.lead]+'　执行 '+names[t.owner]+'　返工 '+t.round+'/2</div>'+specification+opinions+
     (t.proposal?'<p class="preserve">'+esc(t.proposal)+'</p>':'')+(t.result?'<p>交付　'+esc(t.result)+'</p>':'')+
     (t.accepted?'<p class="minor">验收　'+esc(t.accepted)+'</p>':'')+'<div class="actions">'+ops+btn('related','相关历史',id,'link')+'</div></article>';
@@ -195,9 +198,9 @@ function taskView(t){
 function overview(){
   const stats=Object.fromEntries(room.stats.map(x=>[x.stage,x.n]));
   const sum=keys=>keys.reduce((total,key)=>total+(stats[key]||0),0);
-  const complete=sum(['accepted']), running=sum(['running','assigned','consult','compose']), reviews=sum(['approval','review','blocked','decision']);
+  const complete=sum(['accepted']), running=sum(['running','assigned','consult','compose']), reviews=sum(['approval','review','compare','blocked','decision','checking','manual']);
   const total=running+reviews+complete;
-  const pending=room.tasks.filter(activeTask).sort((a,b)=>Number(['approval','decision','blocked','review'].includes(b.stage))-Number(['approval','decision','blocked','review'].includes(a.stage)));
+  const pending=room.tasks.filter(activeTask).sort((a,b)=>Number(['approval','decision','blocked','review','compare','manual','checking'].includes(b.stage))-Number(['approval','decision','blocked','review','compare','manual','checking'].includes(a.stage)));
   const count=room.peers.reduce((v,p)=>v+p.synced,0);
   const icons=[
     '<path d="M4 5h16v12H9l-5 3zM8 9h8M8 13h5"/>',
@@ -207,7 +210,7 @@ function overview(){
   const icon=i=>'<span class="glyph"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7">'+icons[i]+'</svg></span>';
   const chart=[['已同步消息',count,'history',room.peers.map(p=>names[p.side]+' '+p.synced).join('　')],
                ['进行中',running,'tasks','已验收 '+complete+'　待处理 '+reviews],
-               ['待处理',reviews,'tasks','待我审批 '+sum(['approval','decision'])+'　待复核 '+sum(['review'])+'　受阻 '+sum(['blocked'])]];
+               ['待处理',reviews,'tasks','待我审批 '+sum(['approval','decision'])+'　待复核 '+sum(['review','compare'])+'　待处理 '+sum(['blocked','checking','manual'])]];
   const metrics=chart.map(([label,n,action,sub],i)=>'<button class="metric" data-do="'+action+'"><div class="row">'+
     '<span>'+label+'</span>'+icon(i)+'</div><b>'+n.toLocaleString()+'</b><div class="minor">'+esc(sub)+'</div></button>').join('');
   const dated=Array.from({length:14},(_,i)=>{const d=new Date();d.setDate(d.getDate()+i-13);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')});
@@ -225,12 +228,12 @@ function overview(){
       '<div class="minor">已同步 '+p.synced+' 条 · 已取至 #'+p.read_seq+'</div></div><small class="state"><span class="dot '+(ready?'':'alert')+'"></span>'+
       (ready?'已连接':p.side==='agy'?'通知待连接':'等待钩子')+'</small></button>';
   }).join('');
-  const tasks=pending.slice(0,4).map(t=>'<button class="todo" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage)+
+  const tasks=pending.slice(0,4).map(t=>'<button class="todo" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage==='waiting'?'待前置':t.stage)+
     '<span>'+esc(t.text)+'</span><small>'+names[t.owner]+'</small><b>›</b></button>').join('');
   const latest=room.latest.map(m=>'<button class="logline" data-do="read" data-key="'+m.seq+'"><small>'+dt(m.at)+'</small><strong>'+
     esc(m.kind==='user'?'我':names[m.source]||m.source)+'</strong><span>'+esc(m.text)+'</span></button>').join('');
   return '<div class="dashboard"><div class="metrics">'+metrics+'</div>'+
-    '<section class="box syncbox"><div class="row"><h3>两端同步</h3>'+btn('syncInfo','查看详情 ›','','link')+'</div><div class="endpoints">'+cluster+'</div>'+
+    '<section class="box syncbox"><div class="row"><h3>两端同步</h3><div>'+(room.state==='active'?btn('openChat','打开 Codex 聊天','','link'):'')+btn('syncInfo','查看详情 ›','','link')+'</div>'+'</div><div class="endpoints">'+cluster+'</div>'+
     (alerts||delays.length?'<div class="minor flag">'+(alerts?'历史存在待核对记录　':'')+(delays.length?delays.length+' 条通知待确认':'')+'</div>':'')+'</section>'+
     '<div class="pairgrid"><section class="box"><div class="row"><h3>当前分工 <small>'+pending.length+'</small></h3>'+btn('tasks','全部任务 ›','','link')+'</div>'+
     (tasks||empty('暂无待办，可直接创建任务。'))+'</section><section class="box"><div class="row"><h3>协作活动</h3><small>近 14 天 · 每格 4 小时</small></div>'+
@@ -243,7 +246,7 @@ function render(bottom=false){
   $('filters').hidden=tab!=='history';$('compose').hidden=tab!=='chat'||room.state!=='active';
   let html='';
   $('workspace').dataset.tab=tab;
-  $('pageTitle').textContent=({overview:'协作概览',chat:'共同会话',tasks:'任务看板',history:'历史记录',files:'文件与版本',decisions:'项目决策',settings:'设置'})[tab]||'协作中心';
+  $('pageTitle').textContent=({overview:'协作概览',chat:'共同会话',auto:'自主协作',tasks:'任务看板',history:'历史记录',files:'文件与版本',decisions:'项目决策',settings:'设置'})[tab]||'协作中心';
   if(tab==='overview'){
     html=overview();
   }else if(tab==='chat'){
@@ -254,6 +257,8 @@ function render(bottom=false){
       if(day!==prev)html+='<div class="sep">'+day+'</div>';
       html+=message(e);prev=day;
     }
+  }else if(tab==='auto'){
+    html=autoView();
   }else if(tab==='tasks'){
     html='<div class="row"><h3>任务分工</h3>'+(room.state==='active'?btn('newTask','＋ 创建任务','','primary'):'')+'</div>'+
       (room.tasks.map(taskView).join('')||empty('从一项具体的分工开始。'));
@@ -270,7 +275,9 @@ function render(bottom=false){
     if(historyIndex>0)html+=btn('back','上一页');
     if(historyRows.length===40)html+=btn('more','下一页');
   }
+  const expanded=new Set([...view.querySelectorAll('details[open][data-expanded]')].map(el=>el.dataset.expanded));
   view.innerHTML=html;
+  for(const el of view.querySelectorAll('details[data-expanded]'))el.open=expanded.has(el.dataset.expanded);
   view.scrollTop=tab==='chat'&&(bottom||atEnd)?view.scrollHeight:bottom?0:top;
 }
 
@@ -300,7 +307,7 @@ async function settingsPage(group=settingsGroup){
   hideDrawer();
   $('workspace').hidden=false;$('tabs').hidden=false;$('welcome').hidden=true;
   $('workspace').dataset.tab=tab;
-  $('pageTitle').textContent=({overview:'协作概览',chat:'共同会话',tasks:'任务看板',history:'历史记录',files:'文件与版本',decisions:'项目决策',settings:'设置'})[tab]||'协作中心';
+  $('pageTitle').textContent=({overview:'协作概览',chat:'共同会话',auto:'自主协作',tasks:'任务看板',history:'历史记录',files:'文件与版本',decisions:'项目决策',settings:'设置'})[tab]||'协作中心';
   document.querySelector('.top').hidden=true;
   $('compose').hidden=true;$('notice').hidden=true;$('filters').hidden=true;
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
@@ -364,35 +371,18 @@ async function viewTab(next){
   if(next==='history')return historyPage();
   tab=next;render(true);
 }
-function pair(seed=null){
-  dialog('配对已有聊天','<p class="hint">只会读取你选中的两个聊天。先核对会话编号，再开始本机归档。</p>'+
-    field('项目名称','name','例如　论文联合修订')+
-    field('Codex 聊天','codex','聊天链接、UUID 或配对码')+
-    field('Antigravity 聊天','agy','聊天链接、日志路径、UUID 或配对码')+
-    '<details><summary>项目文件夹与只读范围（可选）</summary>'+
-    field('Codex 目录','codexRoot','留空仅共享会话',false)+field('Antigravity 目录','agyRoot','可与另一端相同',false)+
-    area('只读文件或目录，每行一个','zones','',false)+'</details>'+
-    select('协商方式','mode',{auto:'自动判断',always:'始终协商',off:'关闭协商'}),'核对配对',async args=>{
-      const ids=await api('preview',args);
-      args.readonly=args.zones.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-      dialog('确认配对范围','<p>项目　'+esc(args.name)+'</p>'+
-        Object.keys(ids).map(s=>'<div class="card"><strong>'+names[s]+'</strong><p>'+esc(ids[s])+'</p><p class="minor">'+esc(args[s+'Root']||'仅会话')+'</p></div>').join('')+
-        '<p class="minor">只读区域　'+esc(args.readonly.join('、')||'未另设')+'</p>'+
-        check('同意在本机归档这两个聊天的可见历史，并启用双向协作。','confirm',true),
-        '确认并配对',async()=>{
-          const result=await api('pair',{...args,confirm:true});
-          await list(result.id);
-        });
-    });
-  if(seed){
-    const form=$('dialogform').elements;
-    for(const key of ['codex','agy','codexRoot','agyRoot'])form.namedItem(key).value=seed[key]||'';
-    form.namedItem('zones').value=(seed.readonly||[]).join('\n');
-  }
-}
 function syncInfo(){
   dialog('同步与投递',room.peers.map(p=>'<section class="sect">'+peerView(p)+
     '<p class="minor">'+esc(p.adapter||'等待读取')+' · '+dt(p.last_sync)+'</p><p class="minor">'+esc(p.problem)+'</p>'+
+    (room.native?.[p.side]?.new?'<p class="minor">名称　'+esc(room.native[p.side].requestedTitle)+' · '+
+       (room.native[p.side].titleVerified?'已读回核对':room.native[p.side].confirmedByUser?'用户已核对':
+          '已请求，宿主未返回标题'+(p.side==='agy'&&room.state==='active'?btn('verifyTitle','我已核对标题','','link'):''))+'</p>':'')+
+    (p.side==='codex'&&room.state==='active'?'<div class="minor">'+
+      (room.native?.codex?.desktopConfirmed?'已核对桌面项目与聊天归属。':
+      (room.native?.codex?.project?'项目目录已核对。':'')+
+      (p.root?'若桌面侧栏未显示，按 Ctrl+O 选择此目录，再在聊天菜单中移至该项目。':'')) +
+      '<div class="actions">'+btn('openChat','打开 Codex 聊天')+(p.root?btn('openCwd','打开项目目录'):'')+
+      (room.native?.codex?.new&&!room.native.codex.desktopConfirmed?btn('confirmDesktop','已在侧栏看到','','link'):'')+'</div></div>':'')+
     '<p class="minor">会话　'+esc(p.session)+'</p><p class="minor">目录　'+esc(p.root||'仅会话')+'</p>'+
     '<p class="minor">上下文　'+esc(p.profile.window||'待确认')+' · 推理　'+esc(p.profile.effort||'待确认')+'</p>'+
     '<p class="minor">写入　'+esc(p.profile.write||'待确认')+' · 视觉　'+esc(p.profile.vision??'待确认')+' · 联网　'+esc(p.profile.network??'待确认')+'</p></section>').join('')+
@@ -495,7 +485,7 @@ async function action(op,key){
   if(op==='importPair'){
     const selected=oldEntries[Number(key)];
     if(!selected||!['legacy','unbound'].includes(selected.state))throw new Error('请刷新配对列表。');
-    return pair(selected.state==='unbound'?{agy:selected.agy,codex:selected.codex}:selected);
+    return createDialog(selected.state==='unbound'?{agy:selected.agy,codex:selected.codex}:selected);
   }
   if(op==='roots'){
     const old=typeof key==='object'&&key?key:{};
@@ -503,10 +493,12 @@ async function action(op,key){
     dialog('项目工作目录','<p>请确认两个聊天允许协作的项目范围。</p>'+room.peers.map(p=>
       field(names[p.side]+' · '+p.session,p.side+'Root','留空仅共享会话',false)).join('')+
       area('只读文件或目录，每行一个','zones',(old.readonly||room.readonly||[]).join('\n'),false)+
+      select('文件交接策略','handoff',policies)+area('允许跨目录交接的文件，每行一个相对路径','deliverables',(room.deliverables||[]).join('\n'),false)+
       check('确认目录与只读范围，并停止使用此前的文件授权。','confirm',true),'保存目录',async a=>{
-        await api('configureRoots',{...frozen,...a,readonly:a.zones.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),confirm:true});
+        await api('configureRoots',{...frozen,...a,deliverables:lines(a.deliverables),readonly:a.zones.split(/\r?\n/).map(x=>x.trim()).filter(Boolean),confirm:true});
         await refresh();
       });
+    $('dialogform').elements.namedItem('handoff').value=room.handoff||'selected';
     for(const p of room.peers)$('dialogform').elements.namedItem(p.side+'Root').value=old[p.side+'Root']||p.root;
     return;
   }
@@ -560,7 +552,50 @@ async function action(op,key){
     if(row?.unread)await changeSpace(row,'unread',{value:false});
     return list(key);
   }
-  if(op==='pair')return pair();
+  if(op==='pair')return createDialog();
+  if(op==='verifyTitle'){
+    const title=room.native?.agy?.requestedTitle;
+    return dialog('确认 Antigravity 标题','<p>请在原生聊天列表核对标题和项目。</p><p>'+esc(title)+'</p>',
+      '标题和项目都正确',async()=>{await api('confirmTitle',{title,confirm:true});await refresh()});
+  }
+  if(op==='confirmDesktop'){
+    const p=room.peers.find(x=>x.side==='codex');
+    return dialog('核对桌面项目','<p>'+esc(p.root)+'</p><p>'+esc(room.native.codex.requestedTitle)+'</p>',
+      '项目内已有此聊天',async()=>{await api('desktopConfirmed',{session:p.session,root:p.root,confirm:true});await refresh()});
+  }
+  if(op==='openChat'){
+    await api('openCodexChat');return;
+  }
+  if(op==='projectChoice'){
+    const [job,placement]=key.split(':');
+    return showCreation(job,await api('creationContinue',{key:job,side:'codex',placement,confirm:true}));
+  }
+  if(op==='openCwd'){
+    const result=await api('openCodexWorkspace');
+    return inform(result.opened?'已请求打开工作目录，请核对原生项目列表。':'请在 Codex 中添加此工作目录 '+result.root);
+  }
+  if(op==='resumeJob')return showCreation(key);
+  if(op==='pickRoot'){
+    const dest=$('dialogform').elements.namedItem(key);
+    const picked=await api('pickFolder');
+    if(dest&&picked.path){dest.value=picked.path;dest.dispatchEvent(new Event('input',{bubbles:true}));}
+    return;
+  }
+  if(op==='dismissJob'){
+    return dialog('停止创建','<p>这会清除未完成的配对请求。已建的原生聊天和文件夹会保留。</p>','停止创建',
+      async()=>{await api('creationDismiss',{key,confirm:true});await createDialog()});
+  }
+  if(op==='editJob')return editCreation(key);
+  if(op==='auto')return viewTab('auto');
+  if(op==='beginAuto'){
+    const id=requestId();
+    dialog('发起自主协作',area('共同目标','text',$('text').value)+select('本次牵头方','lead',sides)+
+      field('验收条件','verification','可选',false)+field('约束与预算','constraints','可选',false)+
+      '<p class="hint">输入“先给我方案”或“直接执行”只改变这一次的协商方式。</p>','开始协作',async a=>{
+        await api('room_task',{...a,action:'collaborate',requestId:id});$('text').value='';await refresh();await viewTab('auto');
+      });
+    $('dialogform').elements.namedItem('lead').value=room.lead;return;
+  }
   if(op==='code')return dialog('生成一次性配对码',select('聊天来源','side',sides)+field('已有聊天','session','链接或 UUID'),'生成',async a=>{
     const result=await api('offer',a);
     dialog('配对码','<h2>'+esc(result.code)+'</h2><p>十分钟内有效，仅可使用一次。请在配对表单中填入对应来源栏。</p>');
@@ -569,7 +604,7 @@ async function action(op,key){
     const d=await api('doctor');
     const status=v=>v?'已就绪':'待连接';
     return dialog('本机诊断','<p>Dual Agent　'+esc(d.version)+'</p><p>Python　'+esc(d.python)+'　SQLite　'+esc(d.sqlite)+'</p>'+
-      '<div class="card">Codex 插件　'+status(d.codexInstalled)+'<br>Codex CLI　'+status(d.codexCli)+
+      '<div class="card">Codex 插件　'+status(d.codexInstalled)+'<br>Codex 接口　'+status(d.codexCli)+
       '<br>Antigravity 插件　'+esc(d.agyVersion||'未找到')+'<br>Sidecar　'+status(d.sidecarOnline)+
       '<br>消息通道　'+status(d.agentapi)+'</div><p class="minor">'+esc(d.hint)+'</p>');
   }
@@ -599,9 +634,10 @@ async function action(op,key){
       });
     const f=$('dialogform').elements;f.lead.value=room.lead;f.owner.value=room.lead==='codex'?'agy':'codex';return;
   }
+  if(op==='jumpStep'){$('task-'+key)?.scrollIntoView({block:'nearest',behavior:'smooth'});return}
   if(op==='history'||op==='tasks'||op==='chat')return viewTab(op);
   if(op==='related'){$('query').value=historyTask=key;$('source').value='';$('to').value='';$('from').value='';return historyPage()}
-  if(op==='focus'){await viewTab('tasks');$('task-'+key)?.scrollIntoView({block:'nearest'});return;}
+  if(op==='focus'){const selected=room.tasks.find(x=>x.id===key);await viewTab(selected&&taskSpec(selected).auto?'auto':'tasks');$('task-'+key)?.scrollIntoView({block:'nearest'});return;}
   if(op==='more'||op==='back')return historyPage(Math.max(0,historyIndex+(op==='more'?1:-1)));
   if(op==='read')return showText(key);
   if(op==='part'){const [seq,off]=key.split(':');return showText(seq,Number(off))}
@@ -611,10 +647,18 @@ async function action(op,key){
   }
   const t=room.tasks.find(t=>t.id===key);if(!t)return;
   const run=a=>mutate('room_task',{task:t.id,rev:t.rev,action:op,...a});
+  if(op==='takeover')return dialog('人工接管','<p>暂停该任务和相关步骤，撤销原写入资格。随时可以交回。</p>','接管任务',run);
+  if(op==='retry')return dialog('恢复执行','<p>请核实阻塞已解决或已决定继续返工。</p>','恢复任务',run);
   if(op==='approve')return dialog('批准方案 v'+t.rev,'<p class="preserve">'+esc(t.proposal)+'</p>','批准这一版',run);
   if(op==='cancel')return dialog('取消任务','<p>'+esc(t.text)+'</p>','取消任务',run);
-  if(op==='assign')return dialog('重新分工',select('新的执行方','owner',sides)+'<p class="hint">旧版本及其写入资格立即失效。</p>','分配',run);
-  if(op==='transfer')return dialog('转交牵头',select('新的牵头方','lead',sides),'转交',run);
+  if(op==='assign'){
+    dialog('重新分工',select('新的执行方','owner',sides)+'<p class="hint">旧版本及其写入资格立即失效。</p>','分配',run);
+    $('dialogform').elements.namedItem('owner').value=t.owner==='codex'?'agy':'codex';return;
+  }
+  if(op==='transfer'){
+    dialog('转交牵头',select('新的牵头方','lead',sides),'转交',run);
+    $('dialogform').elements.namedItem('lead').value=t.lead==='codex'?'agy':'codex';return;
+  }
   if(['accept','rework','replan'].includes(op))return dialog(({accept:'验收通过',rework:'要求修改',replan:'重新协商'})[op],
     area('意见或变更说明','text',op==='accept'?'验收通过':''),'确认',run);
 }
@@ -641,7 +685,8 @@ $('message').onsubmit=async e=>{
   try{
     const result=await mutate('room_send',{text:$('text').value,to:$('target').value});
     $('text').value='';render(true);
-    if(result.stage==='consult')await viewTab('tasks');
+    if(result.spec&&taskSpec(result).auto)await viewTab('auto');
+    else if(result.stage==='consult')await viewTab('tasks');
   }catch(err){inform(err.message)}finally{busy=false;$('send').disabled=false}
 };
 // Local shared-space sidebar. No DOM access outside this plugin's own frame.
@@ -879,4 +924,301 @@ async function boot(){
   }else if(!window.sidecar&&!sidecarToken)token=sessionStorage.getItem('dual-panel')||'';
   await list();
 }
+
+
+
+// Pairing uses authenticated panel APIs only. Data paths and native project roots are distinct.
+const policies={selected:'按清单交接',local:'各自本地编辑',draft:'仅用修订副本'};
+const lines=value=>String(value||'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+const taskSpec=t=>JSON.parse(t.spec||'{}');
+const stepLabel=t=>({method:'方法与协议',env:'项目环境',run:'运行实验',audit:'核查结果',evidence:'核实证据',methods:'方法与结果',discussion:'引言和讨论',first:'独立调查一',second:'独立调查二',spec:'修改边界',tests:'验收设计',implement:'实施',validate:'验证'})[taskSpec(t).key]||t.text.slice(0,18);
+const collaborationModes={auto:'自动判断',always:'始终协商',off:'直接执行'};
+const folderBox=(label,key)=>'<div class="rootbox"><label>'+esc(label)+'<span class="pathinput">'+
+  '<input name="'+key+'" autocomplete="off" list="projectPaths" placeholder="选择已有项目或输入本地绝对路径">'+
+  btn('pickRoot','选择',key)+'</span></label></div>';
+const projectOptions=items=>'<datalist id="projectPaths">'+items.map(path=>'<option value="'+esc(path)+'"></option>').join('')+'</datalist>';
+const projectList=(items,side)=>'<label>'+names[side]+' 已有项目<select name="'+side+'Project"><option value="">按目录自动匹配</option>'+
+  items.map((p,i)=>'<option value="'+i+'" '+(side==='agy'&&p.folders>1?'disabled':'')+'>'+esc(p.name+' · '+p.path+(p.folders>1?'（多目录）':'')+
+      (items.filter(x=>x.path===p.path).length>1?' · '+(p.hasChats?'有聊天 · ':'')+p.id.slice(-6):''))+'</option>').join('')+'</select></label>';
+const modelInput=(key,items)=>'<label>'+names[key]+' 模型<input name="'+key+'Model" list="'+key+'Models" placeholder="沿用客户端设置" autocomplete="off"></label>'+
+  '<datalist id="'+key+'Models">'+items.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist>';
+const pill=(label,ready)=>'<span class="hoststat '+(ready?'':'pending')+'"><i></i>'+esc(label)+(ready?'':' 待连接')+'</span>';
+async function createDialog(seed=null){
+  const info=await api('creationOptions');
+  const catalog={codex:[],agy:info.projects};
+  let key=requestId(),lastSubmission='',method=seed?'existing':'new',preview=null;
+  const paths=()=>Array.from(new Set([...Object.values(info.recent),...info.paths,...Object.values(catalog).flat().map(p=>p.path)]));
+  const pending=info.pending.map(job=>'<div class="unfinished"><span><strong>'+esc(job.name)+'</strong><small>'+esc(job.detail)+'</small></span>'+
+    btn('resumeJob','查看进度',job.key)+'</div>').join('');
+  const sideForm=side=>'<div class="per-side" id="side-'+side+'"><div class="side-name">'+avatar(side)+'<strong>'+names[side]+'</strong></div>'+
+      '<div id="'+side+'Existing">'+field('已有聊天',side+'Id','原生链接、编号或配对码',false)+'</div>'+
+      '<div id="'+side+'Title">'+field('会话名称',side+'Name','新聊天名称',false)+'</div>'+
+      '<div id="'+side+'Folder">'+folderBox('项目目录',side+'Root')+'</div>'+
+      '<small class="matched-id" id="'+side+'Resolved"></small></div>';
+  const tabButton=(key,label)=>'<button type="button" data-method="'+key+'" aria-pressed="false">'+label+'</button>';
+  dialog('新建共享会话',pending+
+    '<div class="create-options" role="group" aria-label="创建方式">'+tabButton('new','创建两个新会话')+tabButton('mixed','一新一已有')+
+    tabButton('existing','配对两个已有会话')+'</div>'+
+    '<div class="create-health">'+pill('Codex',info.hosts.codex)+pill('Antigravity',info.hosts.agy)+'</div>'+
+    field('共享会话名称','name','例如　论文复现与实验分析')+
+    '<div id="mixedOption" hidden>'+select('保留哪端的已有聊天','keep',sides)+'</div>'+
+    '<div class="toggles"><label id="sameNameLabel"><input type="checkbox" name="sameName" checked>两端同名</label>'+
+    '<label><input name="sameRoot" type="checkbox" checked>共用项目目录</label>'+
+    '<label id="chatOnlyLabel" hidden><input name="chatOnly" type="checkbox" checked>只共享聊天，不授权项目文件</label></div>'+
+    '<div class="create-grid" id="individual">'+Object.keys(sides).map(sideForm).join('')+'</div>'+
+    '<div id="bothFolder">'+folderBox('项目目录','common')+'</div><div id="projectData">'+projectOptions(paths())+'</div>'+
+    '<div class="create-grid" id="projects"><div id="codexPick">'+projectList([],'codex')+'</div><div>'+projectList(info.projects,'agy')+'</div></div>'+
+    '<div class="toggles" id="folderPrefs"><label><input name="mkdir" type="checkbox" checked>缺少时创建目录</label>'+
+    '<label id="autoRegister"><input name="register" type="checkbox" checked>匹配并登记项目</label></div>'+
+    '<div class="create-grid">'+select('默认牵头方','lead',sides)+select('协商方式','mode',collaborationModes)+'</div>'+
+    '<details class="advanced"><summary>高级设置</summary><div id="fileOptions">'+
+    select('文件交接策略','handoff',policies)+area('允许跨目录交接的文件 · 每行一个相对路径','deliverables','',false)+
+    area('只读区域 · 每行一个相对路径','zones','',false)+
+    '<p class="hint">跨目录仅交接清单内的文件。Office 文档使用修订副本。</p></div>'+
+    '<div class="create-grid">'+Object.keys(sides).map(s=>'<div id="'+s+'ModelBox">'+modelInput(s,info.models[s])+'</div>').join('')+'</div>'+
+    '<div id="openCwdLabel"><label><input type="checkbox" name="openChat" checked>打开新建的 Codex 聊天，首次协作时尝试关联同目录桌面项目</label>'+select('Codex 新项目','placement',{desktop:'优先桌面侧栏 · 必要时按 Ctrl+O 确认目录',server:'直接登记项目 · 侧栏可能不会立即显示'})+
+    '<label><input type="checkbox" name="openWorkspace" checked>尝试在 Codex 中打开新目录</label></div></details>'+
+    area('首个任务（可选）','first','',false)+
+    '<div class="consent-note" id="creationHint"></div>'+
+    '<div id="existingReview" hidden></div>'+
+    check('同意在本机归档这两个聊天的可见历史并开启双向协作。','confirm',true),
+    '创建并自动配对',async a=>{
+      const both=method==='existing',only=both&&a.chatOnly;
+      const config={confirm:!!a.confirm,name:a.name.trim(),mode:a.mode,lead:a.lead,
+        first:a.first.trim(),mkdir:!both&&!!a.mkdir,register:!both&&!!a.register,openWorkspace:!!a.openWorkspace,
+        handoff:only?'local':a.handoff,deliverables:only?[]:lines(a.deliverables),readonly:only?[]:lines(a.zones)};
+      for(const side of Object.keys(sides)){
+        const create=method==='new'||(method==='mixed'&&a.keep!==side);
+        const root=only?'':(a.sameRoot?a.common:a[side+'Root']||'').trim();
+        const chosen=catalog[side][a[side+'Project']];
+        config[side]={new:create,root,title:create?(a.sameName?a.name:a[side+'Name']).trim():'',
+          model:create?a[side+'Model'].trim():'',id:create?'':a[side+'Id'].trim(),
+          register:side==='codex'&&create&&!!a.register&&info.supportsProjects!==false,placement:a.placement,
+          openChat:side==='codex'&&create&&!!a.openChat,
+          project:chosen?.path===root?chosen.id:''};
+      }
+      const signature=JSON.stringify(config);
+      if(lastSubmission&&signature!==lastSubmission)key=requestId();
+      lastSubmission=signature;
+      if(both){
+        const raw=Object.fromEntries(Object.keys(sides).map(s=>[s,config[s].id]));
+        const ids=await api('preview',raw);
+        if(!preview||preview.signature!==signature||Object.keys(ids).some(s=>preview.ids[s]!==ids[s])){
+          preview={signature,ids};
+          for(const s of Object.keys(sides))$(s+'Resolved').textContent=ids[s];
+          $('existingReview').hidden=false;
+          $('existingReview').innerHTML='<strong>核对配对范围</strong>'+Object.keys(sides).map(s=>
+            '<div>'+names[s]+' · '+esc(ids[s])+'<br>'+esc(config[s].root||'只共享聊天')+'</div>').join('')+
+            '<div>只读区域 · '+esc(config.readonly.join('、')||'未另设')+'</div>';
+          $('ok').textContent='确认并配对';$('existingReview').scrollIntoView({block:'nearest'});
+          return false;
+        }
+        const paired=await api('pair',{...raw,confirm:true,name:config.name,mode:config.mode,lead:config.lead,
+          codexRoot:config.codex.root,agyRoot:config.agy.root,readonly:config.readonly,
+          handoff:config.handoff,deliverables:config.deliverables,strictFiles:true});
+        await list(paired.id);
+        if(config.first){
+          try{
+            await api('firstTask',{room:paired.id,epoch:paired.epoch,text:config.first,lead:config.lead,requestId:key});
+            await refresh();await viewTab('auto');
+          }catch{inform('已配对，未确认首个任务是否启动。请在自主协作中核对。')}
+        }
+        return;
+      }
+      const result=await api('creationStart',{...config,requestId:key});
+      await showCreation(result.key,result);
+    });
+  $('dialog').classList.add('creating');
+  const form=$('dialogform'), f=k=>form.elements.namedItem(k);
+  f('common').value=info.recent.codex||info.recent.agy||'';
+  for(const side of Object.keys(sides))f(side+'Root').value=info.recent[side]||'';
+  f('name').maxLength=64;f('first').maxLength=20000;
+  f('first').placeholder='留空后两端待命。也可以直接写下共同目标和验收要求。';
+  if(seed){
+    f('name').value=seed.name||'';f('sameRoot').checked=false;
+    f('chatOnly').checked=!(seed.agyRoot||seed.codexRoot);
+    for(const side of Object.keys(sides)){
+      f(side+'Id').value=seed[side]||'';f(side+'Root').value=seed[side+'Root']||'';
+    }
+    f('zones').value=(seed.readonly||[]).join('\n');
+  }
+  const invalidate=()=>{
+    if(preview){
+      preview=null;
+      $('existingReview').hidden=true;
+      for(const s of Object.keys(sides))$(s+'Resolved').textContent='';
+    }
+    $('ok').textContent=method==='existing'?'核对配对':'创建并自动配对';
+    $('dialogerror').textContent='';
+  };
+  const renderForm=()=>{
+    const mixed=method==='mixed', both=method==='existing',only=both&&f('chatOnly').checked;
+    const shared=f('sameRoot').checked,same=f('sameName').checked;
+    $('openCwdLabel').hidden=both||mixed&&f('keep').value==='codex';
+    $('folderPrefs').hidden=both;
+    $('mixedOption').hidden=!mixed;$('sameNameLabel').hidden=both;
+    $('chatOnlyLabel').hidden=!both;f('sameRoot').parentElement.hidden=only;
+    f('sameName').parentElement.lastChild.textContent=mixed?'新聊天沿用共享名称':'两端同名';
+    $('individual').hidden=shared&&same&&method==='new';
+    $('bothFolder').hidden=!shared||only;f('common').required=shared&&!only;
+    $('projects').hidden=only;$('fileOptions').hidden=only;
+    $('fileOptions').closest('details').hidden=only;
+    $('creationHint').textContent=(both?'已有聊天保留原名。核对编号后再配对。':
+      '每个新聊天会收到一条待命消息，验证配对后再启动任务。')+'共享历史保存在 '+lib.data+'。';
+    for(const side of Object.keys(sides)){
+      const existing=both||(mixed&&f('keep').value===side), showTitle=!existing&&!same;
+      $('side-'+side).hidden=!existing&&!showTitle&&shared;
+      $(side+'Title').hidden=!showTitle;f(side+'Name').required=showTitle;
+      $(side+'Existing').hidden=!existing;f(side+'Id').required=existing;
+      $(side+'Folder').hidden=shared||only;f(side+'Root').required=!shared&&!existing&&!only;
+      $(side+'ModelBox').hidden=existing;
+      if(!shared&&!only&&!f(side+'Root').value&&!seed)f(side+'Root').value=f('common').value;
+      if(showTitle&&!f(side+'Name').value)f(side+'Name').value=f('name').value;
+      const path=shared?f('common').value:f(side+'Root').value;
+      const selector=f(side+'Project');
+      if(catalog[side][selector.value]?.path!==path){
+        const matching=catalog[side].filter(p=>p.path===path&&(side==='codex'||p.folders===1));
+        const index=matching.length===1?catalog[side].indexOf(matching[0]):-1;
+        selector.value=index===-1?'':String(index);
+      }
+    }
+    $('dialogbody').querySelectorAll('[data-method]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.method===method)));
+  };
+  for(const b of $('dialogbody').querySelectorAll('[data-method]'))b.onclick=()=>{
+    if(method===b.dataset.method||busy)return;
+    method=b.dataset.method;f('confirm').checked=false;invalidate();renderForm();
+  };
+  const body=$('dialogbody');
+  body.oninput=()=>{if(!busy)invalidate()};
+  for(const k of ['keep','sameRoot','sameName','chatOnly'])f(k).onchange=renderForm;
+  for(const k of ['common','agyRoot','codexRoot'])f(k).oninput=renderForm;
+  function wire(side){
+    f(side+'Project').onchange=()=>{
+      const project=catalog[side][f(side+'Project').value];
+      if(project)f(f('sameRoot').checked?'common':side+'Root').value=project.path;
+      invalidate();renderForm();
+    };
+  }
+  wire('agy');wire('codex');renderForm();
+  f('name').focus();
+  const anchor=$('codexPick');
+  api('codexProjects').then(data=>{
+    if(!anchor.isConnected||busy||preview)return;
+    info.supportsProjects=data.available;catalog.codex=data.projects;
+    anchor.innerHTML=projectList(catalog.codex,'codex');
+    $('projectData').innerHTML=projectOptions(paths());
+    wire('codex');renderForm();
+  }).catch(()=>{info.supportsProjects=false});
+}
+async function showCreation(key,cached){
+  const job=cached||await api('creationStatus',{key});
+  if(job.state==='complete'){
+    await list(job.room);inform(job.detail);
+    if(room?.tasks.some(t=>taskSpec(t).auto))await viewTab('auto');
+    return;
+  }
+  if(job.state==='dismissed')return createDialog();
+  const statuses={desktopProject:'等待桌面项目',codexProject:'核对 Codex 项目',register:'登记项目',waiting:'正在核对',project:'需要登记项目',offline:'等待客户端',working:'正在创建',ready:'正在验证',failed:'需要核对'};
+  const line=side=>{
+    const e=job[side];
+    return '<div class="native-step">'+avatar(side)+'<div><strong>'+names[side]+' · '+esc(e.title||e.evidence?.title||'已有聊天')+'</strong>'+
+      '<small>'+esc(e.root||'仅共享会话')+'</small><small>'+esc(e.id||'')+'</small></div>'+
+      '<span class="tag '+(e.verified?'':'wait')+'">'+(e.verified?'已验证':e.id?'待验证':job.side===side&&job.state==='working'?'创建中':'待创建')+'</span></div>';
+  };
+  const failed=job.state==='failed', waiting=job.state==='project'||job.state==='offline';
+  const controls=job.state==='desktopProject'?'<div class="actions">'+
+    btn('projectChoice','已选目录，立即核对',key+':desktop','primary')+btn('projectChoice','仅按工作目录创建',key+':cwd')+
+    btn('projectChoice','直接登记，稍后核对侧栏',key+':server')+btn('dismissJob','停止创建',key,'link')+'</div>':failed||waiting?'<div class="actions">'+btn('editJob',job.uncertain?'改用已有聊天':'重新选择项目或改用已有聊天',key)+
+    btn('dismissJob','停止创建',key,'link')+'</div>':'';
+  const notice='<div class="pairing-progress"><div class="row"><strong>'+esc(job.name)+'</strong>'+tag(statuses[job.state]||'核对中')+'</div>'+
+    Object.keys(sides).map(line).join('')+'<p class="hint" role="status">'+esc(job.detail)+'</p>'+
+    (job.state==='desktopProject'?'<p class="project-path">'+esc(job.codex.root)+'</p>':'')+
+    (job.state==='project'?'<p class="project-path">'+esc(job.agy.root)+'</p>':'')+
+    '<p class="minor">关闭窗口后，创建进度仍会保留。可从“新建共享会话”返回查看。</p></div>';
+  dialog('配对进度',notice+controls,failed&&!job.uncertain?'继续创建':'',failed&&!job.uncertain?
+    async()=>showCreation(key,await api('creationContinue',{key,confirm:true})):null);
+  const target=$('dialogbody').firstElementChild;
+  let last=JSON.stringify(job);
+  const poll=async()=>{
+    if(!target.isConnected||!$('dialog').open)return;
+    try{
+      const data=await api('creationStatus',{key});
+      if(!target.isConnected||!$('dialog').open)return;
+      if(last!==JSON.stringify(data))return await showCreation(key,data);
+      setTimeout(poll,1800);
+    }catch(err){if(target.isConnected)inform(err.message)}
+  };
+  if(!failed)setTimeout(poll,1200);
+}
+async function editCreation(key){
+  const job=await api('creationStatus',{key}), info=await api('creationOptions');
+  const side=job.uncertain||(job.side==='codexProject'?'codex':['codex','agy'].includes(job.side)&&job.state!=='project'?job.side:'agy');
+  const entry=job[side],locked=entry.new&&entry.id;
+  dialog('继续创建 · '+names[side],'<p class="hint">'+esc(job.detail)+'</p>'+
+    (locked?'<p>已创建的原生聊天会保留在原项目中。</p>':folderBox('项目目录','root')+
+      projectOptions(info.projects.map(p=>p.path))+check('需要时创建文件夹','mkdir'))+
+    (job.side==='codexProject'?check('当前版本不支持项目登记，改为只关联工作目录','skipProject'):'')+
+    field('改用已有聊天','existing','原生链接、聊天编号或配对码',!!job.uncertain||!!locked)+
+    '<p class="hint">另一端已经创建的聊天将保留。插件不会删除或覆盖原生记录。</p>'+
+    check('已核对本次选择，允许本机归档并配对。','confirm',true),'继续创建',async a=>{
+      const result=await api('creationContinue',{key,side,...a,confirm:true,skipProject:!!a.skipProject,mkdir:!!a.mkdir});
+      await showCreation(key,result);
+    });
+  if(!locked)$('dialogform').elements.namedItem('root').value=entry.root;
+}
+
+function autoCard(t){
+  const s=taskSpec(t), live=room.state==='active'&&activeTask(t);
+  const root=room.tasks.find(x=>x.id===t.parent);
+  const human=live&&(!root||root.stage==='running');
+  const text=(k,v)=>v?'<div class="step-line"><span>'+esc(k)+'</span><div>'+esc(v)+'</div></div>':'';
+  const isMain=!t.parent, ops=[];
+  if(human){
+    if(t.stage==='approval')ops.push(btn('approve','批准方案',t.id,'primary'));
+    if(isMain&&['assigned','running','blocked'].includes(t.stage))ops.push(btn('transfer','转交牵头',t.id));
+    if(!isMain&&['assigned','running','blocked','checking','waiting'].includes(t.stage))
+      ops.push(btn('assign','重新分工',t.id));
+    if(['blocked','decision','manual'].includes(t.stage))ops.push(btn('retry',t.stage==='manual'?'交回任务':'恢复执行',t.id,'primary'));
+    if(['assigned','running','checking','blocked','review','compare'].includes(t.stage))
+      ops.push(btn('takeover','人工接管',t.id));
+    if(isMain)ops.push(btn('replan','调整范围',t.id),btn('cancel','取消任务',t.id,'danger'));
+  }
+  const deps=(s.dependencies||[]).map(id=>room.tasks.find(x=>x.id===id));
+  const waitReason=t.stage==='waiting'?(root?.stage!=='running'?'等待主任务批准':
+    '等待验收 · '+deps.filter(d=>d?.stage!=='accepted').map(d=>d?stepLabel(d):'待核对').join('、')):
+    t.stage==='approval'?'请核对双方意见和统一方案。':t.stage==='review'?'等待另一端先提交独立判断。':
+    t.stage==='compare'?'等待复核方比对执行结论。':t.stage==='accepted'?'':s.reason;
+  const who=isMain?'牵头 '+names[t.lead]+' · '+collaborationModes[s.mode]+(s.override?'（仅本次）':''):
+    names[t.owner]+' 负责 · '+names[t.owner==='codex'?'agy':'codex']+' 复核';
+  const stage=t.stage==='waiting'?'待前置':isMain&&t.stage==='running'&&!s.integrating?'分工执行':t.stage;
+  const info= text('输入',s.input)+text('交付物',s.output)+text('验收',s.verification)+text('约束',s.constraints)+
+    text('匹配依据',s.match?.fit?.join(' · '))+text('证据',s.evidence)+
+    (s.reviews||[]).map(r=>text(names[r.side]+' 复核',r.assessment.text+'\n'+r.issues+' · '+r.verification)).join('')+
+    (s.transfers||[]).map(x=>text(x.automatic?'自动接管':'转交记录',names[x.from]+' → '+names[x.to]+' · '+x.reason+
+      (x.files.length?'\n'+x.files.map(f=>f.path+' v'+f.version).join('、'):''))).join('');
+  return '<article id="task-'+esc(t.id)+'" class="auto-step '+(isMain?'main-step':'')+'">'+
+    '<div class="row"><span class="who">'+avatar(isMain?t.lead:t.owner)+esc(who)+'</span>'+tag(stage)+'</div>'+
+    '<p class="step-title">'+esc(t.text)+'</p>'+
+    (deps.length?'<div class="dependencies">前置 '+deps.map(d=>d?btn('jumpStep',stepLabel(d)+(d.stage==='accepted'?' ✓':''),d.id,'link'):'已归档').join('')+'</div>':'')+
+    (waitReason?'<p class="step-reason">'+esc(waitReason)+'</p>':'')+
+    room.opinions.filter(o=>o.task===t.id).map(o=>text(names[o.side]+' 调查',o.text)).join('')+
+    text('统一方案',t.proposal)+text(isMain&&t.stage==='accepted'?'最终交付':'执行结果',t.result)+
+    text('复核意见',s.assessment?.text)+text('验收记录',t.accepted)+
+    '<details data-expanded="'+esc(t.id)+'"><summary>步骤详情 · '+esc(t.id)+' · v'+t.rev+' · 返工 '+t.round+'/2</summary>'+info+'</details>'+
+    '<div class="actions">'+ops.join('')+btn('related','相关历史',t.id,'link')+'</div></article>';
+}
+function autoView(){
+  const groups=room.tasks.filter(t=>!t.parent&&taskSpec(t).auto);
+  const content=groups.map(t=>{
+    const items=room.tasks.filter(x=>x.parent===t.id&&x.stage!=='cancelled').sort((a,b)=>a.created-b.created);
+    const done=items.filter(x=>x.stage==='accepted').length;
+    return '<section class="workgroup">'+autoCard(t)+'<div class="row process"><strong>任务步骤</strong><span>'+
+      done+' / '+items.length+' 已验收</span></div><progress value="'+done+'" max="'+Math.max(1,items.length)+'"></progress>'+
+      '<div class="step-list">'+items.map(autoCard).join('')+'</div></section>';
+  }).join('');
+  return '<div class="row auto-top"><h3>自主协作</h3>'+(room.state==='active'?btn('beginAuto','＋ 发起协作','','primary'):'')+'</div>'+
+    (content||'<section class="auto-empty"><div class="duo">'+avatar('codex')+avatar('agy')+'</div><h3>说出目标，双方自主分工</h3>'+
+      '<p>在配对的聊天中说“你们一起完成，自主分工”，或在这里发起协作。</p><p>步骤、依赖和复核结果会出现在这里。</p></section>');
+}
+
 boot().catch(err=>{inform(err.message);$('subtitle').textContent='连接未就绪 · 从插件或本机入口打开面板'});

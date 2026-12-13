@@ -16,6 +16,22 @@ from . import __version__
 
 
 def codex_exe():
+    # Desktop and a Sidecar may inherit different PATHs. Prefer the binary
+    # selected by the installer, then the Desktop-distributed CLI or PATH.
+    configured=os.environ.get("CDA_CODEX_CLI")
+    if configured:
+        p=Path(configured)
+        if p.is_absolute() and p.name.lower() in ("codex.exe","codex") and p.is_file():
+            return str(p)
+    if os.name=="nt":
+        local=os.getenv("LOCALAPPDATA")
+        if local:
+            directory=Path(local)/"OpenAI/Codex/bin"
+            candidates=[p for p in directory.glob("*/codex.exe")
+                        if re.fullmatch("[0-9a-fA-F]{16}",p.parent.name) and p.resolve()==p and p.is_file()]
+            if candidates:
+                return str(max(candidates,key=lambda p:p.stat().st_mtime_ns))
+        return shutil.which("codex.exe")
     return shutil.which("codex.exe") or shutil.which("codex")
 
 

@@ -80,6 +80,25 @@ def create(db, actor, a):
 
 
 def task_action(db, actor, a):
+    from . import agenda
+    action = a.get("action","create")
+    if action=="collaborate":
+        return agenda.begin(db,actor,a)
+    if action=="recover":
+        return agenda.resume(db,actor,a) or {"state":"select"}
+    if action=="create":
+        if a.get("parent"):
+            need(not agenda.auto(detail(db,a["parent"])),"请在主任务中细化步骤。")
+        return create(db,actor,a)
+    t=detail(db,a.get("task"))
+    if action=="status":
+        return agenda.redacted(t,actor)
+    if agenda.auto(t):
+        return agenda.act(db,t,actor,a)
+    return manual(db,actor,a)
+
+
+def manual(db, actor, a):
     action = a.get("action", "create")
     if action == "create":
         return create(db, actor, a)
@@ -234,6 +253,11 @@ def control(db, actor, a):
         for s in SIDES:
             db.execute("UPDATE peers SET ref=? WHERE side=?", ("cda4_"+token(18),s))
     put(db,"room",meta)
+    if action=="resume":
+        from . import agenda
+        for t in rows(db,"SELECT * FROM tasks WHERE parent='' AND stage NOT IN ('cancelled','accepted')"):
+            if agenda.auto(t):
+                agenda.resume(db,actor,{"task":t["id"]})
     emit(db,actor,"control",{"mode":"协商模式已设为 " + meta["mode"],"pause":"已暂停协作并撤销旧通知",
-        "resume":"已恢复协作，待办可手动重新分配","unbind":"已解除配对，历史保留"}[action])
+        "resume":"已恢复协作，自主任务按最新版本继续","unbind":"已解除配对，历史保留"}[action])
     return meta

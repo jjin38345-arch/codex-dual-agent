@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-dual-agent",
-  "version": "4.1.1",
-  "description": "Pair one existing Codex chat with one Antigravity conversation. Share visible history locally, assign work both ways and review file revisions.",
+  "version": "4.2.0",
+  "description": "Create or pair Codex and Antigravity conversations. Share local history, split authorized work and independently verify deliverables.",
   "author": {
     "name": "Dual Agent contributors"
   },
@@ -11,12 +11,12 @@
     "com.openai": {
       "interface": {
         "displayName": "双向协作 · Dual Agent",
-        "shortDescription": "与已授权的 Antigravity 聊天共同写作和复审",
+        "shortDescription": "一键配对、自主分工和交叉复核",
         "category": "Productivity",
         "brandColor": "#156457",
         "logo": "./assets/mark.svg",
         "defaultPrompt": [
-          "打开双向协作共享面板",
+          "打开协作中心，新建共享会话",
           "查看当前已配对项目的任务和进度"
         ]
       },

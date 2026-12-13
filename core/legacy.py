@@ -72,7 +72,13 @@ def mirror(db, folder, actor, a):
     result=[]
     backups=0
     changes=[]
+    if apply:
+        need(isinstance(a.get("files"),list) and all(not checked(src,relative_to(v,src)).is_dir()
+             for v in a["files"]),"请逐个指定交接文件，不能同步整个目录。")
     for rel in expand(src,a.get("files")):
+        if apply:
+            from .files import check_handoff
+            check_handoff(get(db,"room"),rel)
         p=checked(src,rel)
         q=checked(dst,rel,get(db,"room")["readonly"] if apply else [])
         locks(p)

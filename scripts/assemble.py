@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -94,7 +95,13 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
         if not host:
             f=dest/"sidecars/room/sidecar.json"
             cfg=load(f)
-            cfg.update(command=python,args=command[1:]+["sidecar"],env=settings)
+            fingerprint=hashlib.sha256()
+            for folder in ("core","ui"):
+                for item in sorted((dest/folder).iterdir()):
+                    if item.is_file():
+                        fingerprint.update(item.name.encode()+item.read_bytes())
+            cfg.update(command=python,args=command[1:]+["sidecar"],
+                       env={**settings,"CDA_BUILD":fingerprint.hexdigest()[:16]})
             save(f,cfg)
     return agy,market
 
