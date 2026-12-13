@@ -33,6 +33,27 @@ def local_path(uri):
     return Path(local[1:] if re.match(r"^/[a-zA-Z]:/",local) else local)
 
 
+def live_directory(value):
+    """Return a usable local project root without creating it or following redirects."""
+    try:
+        if not isinstance(value,(str,Path)) or not value or str(value).startswith(("//","\\\\")):
+            return None
+        p=Path(value)
+        if not p.is_absolute() or p==Path(p.anchor):
+            return None
+        if os.name=="nt":
+            import ctypes
+            if ctypes.windll.kernel32.GetDriveTypeW(str(p.anchor)) not in (2,3,6):
+                return None
+        if not p.is_dir() or p.is_symlink() or p.resolve(strict=True)!=p:
+            return None
+        # Opening the directory also catches inaccessible or disconnected locations.
+        with os.scandir(p):
+            return p
+    except (OSError,RuntimeError,TypeError,ValueError):
+        return None
+
+
 def project_dirs():
     """Only explicit folder resources. Never infer project identity from names."""
     directory = agy_home().parent / "config" / "projects"
@@ -49,9 +70,8 @@ def project_dirs():
                 if not uri:
                     continue
                 # The CLI writes file://D:/... and Desktop writes file:///d%3A/...
-                path=local_path(uri)
-                if (path and path.is_absolute() and path != Path(path.anchor) and path.is_dir()
-                        and path.resolve() == path and path not in folders):
+                path=live_directory(local_path(uri))
+                if path and path not in folders:
                     folders.append(path)
             for path in folders:
                 result.append({"id":project_id, "name":scrub(info.get("name") or path.name)[:100],
@@ -349,14 +369,22 @@ def codex_projects(rpc):
     cursor=None
     seen=set()
     items=[]
+    included=set()
     while True:
         page=rpc.call("project/list",limit=80,**({"cursor":cursor} if cursor else {}))
         for p in page["data"]:
+            if not isinstance(p,dict):
+                continue
             roots=p.get("roots") or []
+            if not isinstance(p.get("id"),str) or not p["id"]:
+                continue
             for entry in roots:
-                if isinstance(entry,dict) and entry.get("path") and Path(entry["path"]).is_absolute():
-                    items.append({"id":p["id"],"name":scrub(p["name"])[:100],
-                                  "path":entry["path"],"folders":len(roots),"hasChats":p.get("recencyAt") is not None})
+                path=live_directory(entry.get("path")) if isinstance(entry,dict) else None
+                if not path or (p["id"],path) in included:
+                    continue
+                included.add((p["id"],path))
+                items.append({"id":p["id"],"name":scrub(p.get("name") or path.name)[:100],
+                              "path":str(path),"folders":len(roots),"hasChats":p.get("recencyAt") is not None})
         cursor=page.get("nextCursor")
         if not cursor:
             return items

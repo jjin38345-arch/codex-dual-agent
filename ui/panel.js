@@ -48,7 +48,10 @@ const inform=message=>{
   if($('dialog').open){$('dialogerror').textContent=message;return;}
   $('toast').textContent=message;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,4500);
 };
+let releaseProjectListeners=()=>{};
+$('dialog').addEventListener('close',()=>{if(!$('dialog').open)releaseProjectListeners()});
 function dialog(title,html,ok='',action=null){
+  releaseProjectListeners();
   $('ok').classList.remove('destructive');
   $('dialog').classList.remove('pair-manager','creating');
   $('dialogbody').oninput=null;
@@ -942,9 +945,9 @@ const taskSpec=t=>JSON.parse(t.spec||'{}');
 const stepLabel=t=>({method:'方法与协议',env:'项目环境',run:'运行实验',audit:'核查结果',evidence:'核实证据',methods:'方法与结果',discussion:'引言和讨论',first:'独立调查一',second:'独立调查二',spec:'修改边界',tests:'验收设计',implement:'实施',validate:'验证'})[taskSpec(t).key]||t.text.slice(0,18);
 const collaborationModes={auto:'自动判断',always:'始终协商',off:'直接执行'};
 const folderBox=(label,key)=>'<div class="rootbox"><label>'+esc(label)+'<span class="pathinput">'+
-  '<input name="'+key+'" autocomplete="off" list="projectPaths" placeholder="选择已有项目或输入本地绝对路径">'+
+  '<input name="'+key+'" autocomplete="off" list="'+(key==='agyRoot'?'agyPaths':key==='codexRoot'?'codexPaths':'projectPaths')+'" placeholder="选择已有项目或输入本地绝对路径">'+
   btn('pickRoot','选择',key)+'</span></label></div>';
-const projectOptions=items=>'<datalist id="projectPaths">'+items.map(path=>'<option value="'+esc(path)+'"></option>').join('')+'</datalist>';
+const projectOptions=(items,id='projectPaths')=>'<datalist id="'+id+'">'+Array.from(new Set(items)).map(path=>'<option value="'+esc(path)+'"></option>').join('')+'</datalist>';
 const sameFolder=(a,b)=>{const norm=s=>String(s||'').trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();return !!a&&!!b&&norm(a)===norm(b)};
 const projectList=(items,side)=>'<label>'+names[side]+' 已有项目<select name="'+side+'Project"><option value="">按目录自动匹配</option>'+
   items.map((p,i)=>'<option value="'+i+'" '+(side==='agy'&&p.folders>1?'disabled':'')+'>'+esc(p.name+' · '+p.path+(p.folders>1?'（多目录）':'')+
@@ -954,9 +957,11 @@ const modelInput=(key,items)=>'<label>'+names[key]+' 模型<input name="'+key+'M
 const pill=(label,ready)=>'<span class="hoststat '+(ready?'':'pending')+'"><i></i>'+esc(label)+(ready?'':' 待连接')+'</span>';
 async function createDialog(seed=null){
   const info=await api('creationOptions');
-  const catalog={codex:[],agy:info.projects};
+  const catalog={codex:info.codexProjects||[],agy:info.projects};
+  const catalogPaths=side=>catalog[side].map(p=>p.path);
   let key=requestId(),lastSubmission='',method=seed?'existing':'new',preview=null;
-  const paths=()=>Array.from(new Set([...Object.values(info.recent),...info.paths,...Object.values(catalog).flat().map(p=>p.path)]));
+  const pathLists=()=>projectOptions(catalogPaths('codex'),'codexPaths')+projectOptions(catalogPaths('agy'),'agyPaths')+
+    projectOptions(method==='existing'?[...catalogPaths('codex'),...catalogPaths('agy')]:catalogPaths('codex'));
   const pending=info.pending.map(job=>'<div class="unfinished"><span><strong>'+esc(job.name)+'</strong><small>'+esc(job.detail)+'</small></span>'+
     btn('resumeJob','查看进度',job.key)+'</div>').join('');
   const sideForm=side=>'<div class="per-side" id="side-'+side+'"><div class="side-name">'+avatar(side)+'<strong>'+names[side]+'</strong></div>'+
@@ -971,7 +976,7 @@ async function createDialog(seed=null){
     '<div class="create-health">'+pill('Codex',info.hosts.codex)+pill('Antigravity',info.hosts.agy)+'</div>'+
     '<div class="desk-guide" id="desktopGuide"><div class="guide-copy"><strong>第一步 · 选择 Codex 桌面项目</strong>'+
     '<p class="minor">新项目先在 Codex 按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 添加文件夹，再回来选择。已有项目可直接使用。</p></div>'+
-    '<div id="codexPick">'+projectList([],"codex")+'</div>'+
+    '<div id="codexPick">'+projectList(catalog.codex,"codex")+'</div>'+
     '<div class="guide-status"><span id="desktopNote" role="status">正在读取项目…</span>'+
     '<button type="button" class="link" id="reloadProjects">刷新项目</button></div></div>'+
     field('共享会话名称','name','例如　论文复现与实验分析')+
@@ -980,8 +985,9 @@ async function createDialog(seed=null){
     '<label><input name="sameRoot" type="checkbox" checked>共用项目目录</label>'+
     '<label id="chatOnlyLabel" hidden><input name="chatOnly" type="checkbox" checked>只共享聊天，不授权项目文件</label></div>'+
     '<div class="create-grid" id="individual">'+Object.keys(sides).map(sideForm).join('')+'</div>'+
-    '<div id="bothFolder">'+folderBox('项目目录','common')+'</div><div id="projectData">'+projectOptions(paths())+'</div>'+
-    '<div id="projects">'+projectList(info.projects,'agy')+'</div>'+
+    '<div id="bothFolder">'+folderBox('项目目录','common')+'</div><div id="projectData">'+pathLists()+'</div>'+
+    '<div id="projects"><div id="agyPick">'+projectList(catalog.agy,'agy')+'</div>'+
+    '<button type="button" class="link" id="reloadAgy" hidden>刷新项目</button></div>'+
     '<div class="toggles" id="folderPrefs"><label><input name="mkdir" type="checkbox" checked>缺少时创建目录</label>'+
     '<label id="autoRegister"><input name="register" type="checkbox" checked>自动登记 Antigravity 项目</label></div>'+
     '<div class="create-grid">'+select('默认牵头方','lead',sides)+select('协商方式','mode',collaborationModes)+'</div>'+
@@ -1006,6 +1012,7 @@ async function createDialog(seed=null){
         const chosen=catalog[side][a[side+'Project']];
         config[side]={new:create,root,title:create?(a.sameName?a.name:a[side+'Name']).trim():'',
           model:create?a[side+'Model'].trim():'',id:create?'':a[side+'Id'].trim(),
+          suggested:!!root&&Object.keys(sides).some(s=>catalog[s].some(p=>sameFolder(p.path,root))),
           register:side==='codex'&&create,placement:'desktop',
           openChat:side==='codex'&&create&&!!a.openChat,
           project:(side==='agy'||create)&&chosen&&sameFolder(chosen.path,root)?chosen.id:''};
@@ -1045,7 +1052,7 @@ async function createDialog(seed=null){
     });
   $('dialog').classList.add('creating');
   const form=$('dialogform'), f=k=>form.elements.namedItem(k);
-  f('common').value=info.recent.codex||info.recent.agy||'';
+  f('common').value=info.recent.codex||'';
   for(const side of Object.keys(sides))f(side+'Root').value=info.recent[side]||'';
   f('name').maxLength=64;f('first').maxLength=20000;
   f('first').placeholder='留空后两端待命。也可以直接写下共同目标和验收要求。';
@@ -1077,6 +1084,7 @@ async function createDialog(seed=null){
     const shared=f('sameRoot').checked,same=f('sameName').checked;
     const wantsCodex=!both&&(!mixed||f('keep').value!=='codex');
     $('desktopGuide').hidden=!wantsCodex;$('openCwdLabel').hidden=!wantsCodex;
+    $('reloadAgy').hidden=wantsCodex||only;
     $('autoRegister').hidden=mixed&&f('keep').value==='agy';
     $('folderPrefs').hidden=both;
     $('mixedOption').hidden=!mixed;$('sameNameLabel').hidden=both;
@@ -1119,7 +1127,7 @@ async function createDialog(seed=null){
   };
   for(const b of $('dialogbody').querySelectorAll('[data-method]'))b.onclick=()=>{
     if(method===b.dataset.method||busy)return;
-    method=b.dataset.method;f('confirm').checked=false;invalidate();renderForm();
+    method=b.dataset.method;$('projectData').innerHTML=pathLists();f('confirm').checked=false;invalidate();renderForm();
   };
   const body=$('dialogbody');
   body.oninput=()=>{if(!busy)invalidate()};
@@ -1134,26 +1142,70 @@ async function createDialog(seed=null){
   }
   wire('agy');wire('codex');renderForm();
   f('name').focus();
-  const anchor=$('codexPick');
+  const anchor=$('codexPick'),refresh=$('reloadProjects'),refreshAgy=$('reloadAgy');
+  let checkedAt=Date.now();
+  const current=()=>anchor.isConnected&&$('dialog').open;
   async function reload(){
-    const refresh=$('reloadProjects');refresh.disabled=true;
-    $('desktopNote').textContent='正在读取项目…';
+    if(!current()||busy||refresh.disabled)return;
+    refresh.disabled=refreshAgy.disabled=true;
+    $('desktopNote').textContent='正在核对目录…';
     try{
-      const data=await api('codexProjects');
-      if(!anchor.isConnected||preview)return;
-      const previous=catalog.codex[f('codexProject').value]?.id;
-      info.supportsProjects=data.available;catalog.codex=data.projects;
-      anchor.innerHTML=projectList(catalog.codex,'codex');
-      const chosen=catalog.codex.findIndex(p=>p.id===previous&&sameFolder(p.path,f(f('sameRoot').checked?'common':'codexRoot').value));
-      f('codexProject').value=chosen<0?'':String(chosen);
-      $('projectData').innerHTML=projectOptions(paths());wire('codex');
-    }catch{info.supportsProjects=false}
-    finally{
-      if(anchor.isConnected&&!preview){refresh.disabled=false;renderForm()}
+      const data=await api('creationOptions');
+      if(!current()||busy)return;
+      const next={codex:data.codexProjects||[],agy:data.projects||[]};
+      const selected={};
+      for(const side of Object.keys(sides)){
+        selected[side]=catalog[side][f(side+'Project').value];
+      }
+      const removed=[];
+      for(const [key,side] of [['common','codex'],['codexRoot','codex'],['agyRoot','agy']]){
+        const input=f(key),value=input.value.trim();
+        if(!value)continue;
+        const sources=key==='common'&&method==='existing'?Object.keys(sides):[side];
+        const offered=items=>sources.some(s=>items[s].some(p=>sameFolder(p.path,value)));
+        if(offered(catalog)&&!offered(next)){
+          input.value='';
+          if(key==='common'||!f('sameRoot').checked)removed.push(key);
+        }
+      }
+      Object.assign(info,data);
+      for(const side of Object.keys(sides)){
+        catalog[side]=next[side];
+        const old=selected[side];
+        $(side+'Pick').innerHTML=projectList(catalog[side],side);
+        const chosen=old?catalog[side].findIndex(p=>p.id===old.id&&sameFolder(p.path,old.path)):-1;
+        if(old&&chosen<0&&!removed.length)removed.push(side);
+        f(side+'Project').value=chosen<0?'':String(chosen);
+        wire(side);
+      }
+      $('projectData').innerHTML=pathLists();
+      if(removed.length){
+        f('confirm').checked=false;invalidate();
+        inform('此前选择的项目已移除或暂时不可用，请重新选择。');
+      }
+      renderForm();
+    }catch{
+      if(!current())return;
+      for(const side of Object.keys(sides)){
+        catalog[side]=[];$(side+'Pick').innerHTML=projectList([],side);wire(side);
+      }
+      $('projectData').innerHTML=pathLists();
+      info.supportsProjects=false;f('confirm').checked=false;invalidate();renderForm();
+      inform('暂时无法核对目录，请刷新项目。');
+    }finally{
+      checkedAt=Date.now();
+      refresh.disabled=refreshAgy.disabled=false;
     }
   }
-  $('reloadProjects').onclick=reload;
-  reload();
+  const onReturn=()=>{if(!document.hidden&&Date.now()-checkedAt>1200)reload()};
+  refresh.onclick=refreshAgy.onclick=reload;
+  window.addEventListener('focus',onReturn);
+  document.addEventListener('visibilitychange',onReturn);
+  releaseProjectListeners=()=>{
+    window.removeEventListener('focus',onReturn);
+    document.removeEventListener('visibilitychange',onReturn);
+    releaseProjectListeners=()=>{};
+  };
 }
 async function desktopPanel(){
   const frozen={room:rid,epoch:room.epoch};
@@ -1225,17 +1277,17 @@ async function showCreation(key,cached){
 async function editCreation(key){
   const job=await api('creationStatus',{key}), info=await api('creationOptions');
   const side=job.uncertain||(job.side==='codexProject'?'codex':['codex','agy'].includes(job.side)&&job.state!=='project'?job.side:'agy');
-  const projects=side==='codex'&&!job[side].id?await api('codexProjects'):{projects:[]};
+  const projects={projects:side==='codex'?info.codexProjects||[]:info.projects};
   const entry=job[side],locked=entry.new&&entry.id;
   dialog('继续创建 · '+names[side],'<p class="hint">'+esc(job.detail)+'</p>'+
     (locked?'<p>已创建的原生聊天会保留在原项目中。</p>':folderBox('项目目录','root')+
-      projectOptions(info.projects.map(p=>p.path))+check('需要时创建文件夹','mkdir'))+
+      projectOptions(projects.projects.map(p=>p.path))+check('需要时创建文件夹','mkdir'))+
     (job.side==='codexProject'?projectList(projects.projects,'codex')+'<p class="hint">请使用 Codex 桌面端已经添加的目录。若有多个同名项目，按目录及编号选择。</p>':'')+
     field('改用已有聊天','existing','原生链接、聊天编号或配对码',!!job.uncertain||!!locked)+
     '<p class="hint">另一端已经创建的聊天将保留。插件不会删除或覆盖原生记录。</p>'+
     check('已核对本次选择，允许本机归档并配对。','confirm',true),'继续创建',async a=>{
       const picked=projects.projects[a.codexProject];
-      const result=await api('creationContinue',{key,side,...a,project:picked&&sameFolder(picked.path,a.root)?picked.id:'',confirm:true,mkdir:!!a.mkdir});
+      const result=await api('creationContinue',{key,side,...a,suggested:projects.projects.some(p=>sameFolder(p.path,a.root)),project:picked&&sameFolder(picked.path,a.root)?picked.id:'',confirm:true,mkdir:!!a.mkdir});
       await showCreation(key,result);
     });
   if(!locked)$('dialogform').elements.namedItem('root').value=entry.root;

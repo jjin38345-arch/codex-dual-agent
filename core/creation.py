@@ -65,20 +65,30 @@ def busy(lib):
 
 
 def options(lib):
-    roots = set()
+    # History and recent_dirs are preferences, never a source of project membership.
     with database(lib.index) as db:
         setup(db)
-        recent = dict(db.execute("SELECT side,path FROM recent_dirs"))
-        jobs = [public(job) for job in active(db)]
-    for item in lib.list(True):
+        saved=dict(db.execute("SELECT side,path FROM recent_dirs"))
+        jobs=[public(job) for job in active(db)]
+    codex=native.project_catalog()
+    catalog={"agy":native.project_dirs(),"codex":codex["projects"] if codex["available"] else []}
+    registered={side:{Path(p["path"]) for p in catalog[side]} for side in SIDES}
+    active_roots={side:set() for side in SIDES}
+    for item in lib.list():
         try:
             with lib.connect(item["id"],False) as db:
-                roots.update(x[0] for x in db.execute("SELECT root FROM peers WHERE root!=''"))
+                for side,path in db.execute("SELECT side,root FROM peers WHERE root!=''"):
+                    root=Path(path)
+                    if root in registered.get(side,()):
+                        active_roots[side].add(root)
         except (Problem,OSError,sqlite3.Error):
             continue
-    projects = native.project_dirs()
-    return {"recent":recent,"pending":jobs,"hosts":available(lib),"projects":projects,
-            "paths":sorted(roots.union(recent.values())),"models":native.model_choices()}
+    recent={s:v for s,v in saved.items() if s in SIDES and isinstance(v,str)
+            and Path(v) in active_roots[s] and native.live_directory(v)}
+    roots=set().union(*active_roots.values())
+    return {"recent":recent,"pending":jobs,"hosts":available(lib),"projects":catalog["agy"],
+            "codexProjects":catalog["codex"],"supportsProjects":codex["available"],
+            "paths":sorted(str(p) for p in roots if native.live_directory(p)),"models":native.model_choices()}
 
 
 def directory(lib, value, create=False):
@@ -177,10 +187,17 @@ def submit(lib, args):
             job[name] = list(dict.fromkeys(relative(v) for v in values))
         for side in SIDES:
             job[side] = validate_entry(lib,db,side,args.get(side))
+        # Recheck every previously selected path before creating *either* folder.
+        # If the directory vanished while the dialog was open, "mkdir" never restores it.
+        for side in SIDES:
+            entry=job[side]
+            if entry["project"] or args[side].get("suggested") is True:
+                need(native.live_directory(entry["root"]),NAMES[side]+" 项目目录已删除或不可用，请刷新项目并重新选择。")
         for side in SIDES:
             entry=job[side]
             if entry["root"]:
-                entry["root"] = directory(lib,entry["root"],create=args.get("mkdir") is True and entry["new"])
+                fresh=not entry["project"] and args[side].get("suggested") is not True
+                entry["root"] = directory(lib,entry["root"],create=args.get("mkdir") is True and entry["new"] and fresh)
             if not entry["new"]:
                 need(not any(j[side].get("id")==entry["id"] for j in active(db)),"此聊天已有创建请求，请继续之前的进度。")
                 db.execute("UPDATE offers SET used=1 WHERE side=? AND session=?",(side,entry["id"]))
@@ -270,7 +287,8 @@ def manage(lib, name, args):
             job[side] = entry
         elif "root" in args:
             need(not entry["id"] or not entry["new"],"已创建的聊天不能改到另一个项目。")
-            entry["root"] = directory(lib,args["root"],create=args.get("mkdir") is True and entry["new"])
+            entry["root"] = directory(lib,args["root"],create=args.get("mkdir") is True and entry["new"]
+                                          and not args.get("project") and not args.get("suggested"))
             entry["project"] = identity(args["project"],side) if args.get("project") else ""
             entry.pop("projectReady",None)
             if side=="codex" and entry["new"]:

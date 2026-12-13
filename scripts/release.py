@@ -23,7 +23,7 @@ COMPONENTS={
     "core":"__init__ __main__ adapters appview base context creation native desktop agenda intent delivery doctor files history hooks host legacy "
            "maintenance mcp schema service spaces store updates workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js

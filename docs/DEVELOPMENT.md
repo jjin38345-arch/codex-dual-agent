@@ -65,6 +65,10 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 
 参考 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)。
 
+## 目录建议
+
+项目列表由对应客户端的项目清单与实际存在、可访问的本地目录共同决定。最近使用和配对历史只参与预填，不能恢复已移除的项目。刷新使用同一批目录数据更新两个下拉框和路径补全。提交前核实已有选择，避免误建已删除的目录。目录暂时离线时保留历史，下次可用后再判断。
+
 ## v4.2 创建和调度
 
 - creation.py 将人类界面的创建请求写入插件 registry.db。两端工作线程使用事务领取各自的操作。先验证已有聊天，每一步拿到原生 ID 就立即保存。未确认的请求保留进度，禁止无条件重发。完成后只保留幂等键与配对回执。
