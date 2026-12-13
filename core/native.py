@@ -176,6 +176,7 @@ def create_codex(entry, save):
         thread = result["thread"]
         uid = identity(thread["id"],"codex")
         save(uid)
+        need(not entry.get("project") or thread.get("projectId")==entry["project"],"Codex 未确认指定项目，已停止发送待命消息。")
         need(thread.get("ephemeral") is False and same_path(thread["cwd"],entry["root"]),
              "Codex 返回的工作目录或持久化标志不符，已停止建连。")
         # Empty local threads may be transient. Materialize exactly one minimal turn.
@@ -343,39 +344,6 @@ def register_agy(root, *, timeout=12, environment=None):
                 p.wait(timeout=4)
 
 
-def open_codex_workspace(root):
-    """Ask the installed Desktop app to open a directory. Does not assert sidebar membership."""
-    cli=codex_exe()
-    need(cli and Path(root).is_dir() and Path(root).resolve()==Path(root),"请核对客户端和 Codex 工作目录。")
-    if os.name=="nt":
-        # codex app may otherwise offer a download. Only invoke against a registered app.
-        import winreg
-        try:
-            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT,"codex") as uri:
-                winreg.QueryValueEx(uri,"URL Protocol")
-        except OSError:
-            powershell=Path(os.environ.get("SystemRoot",""))/"System32/WindowsPowerShell/v1.0/powershell.exe"
-            if not powershell.is_file():
-                return False
-            try:
-                result=subprocess.run([str(powershell),"-NoProfile","-NonInteractive","-Command",
-                        "if (Get-AppxPackage -Name OpenAI.Codex) {exit 0} else {exit 1}"],
-                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                        timeout=12,**app_args())
-                if result.returncode:
-                    return False
-            except (OSError,subprocess.TimeoutExpired):
-                return False
-    else:
-        return False
-    try:
-        r=subprocess.run([cli,"app",root],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL,timeout=16,**app_args())
-        return r.returncode==0
-    except (OSError,subprocess.TimeoutExpired):
-        return False
-
-
 def codex_projects(rpc):
     """Use the host's project registry. An unsupported list is not an empty list."""
     cursor=None
@@ -429,7 +397,7 @@ def project_for(rpc, root, *, selected="", register=False, request_id=""):
     return pid
 
 
-def register_codex(root, selected, request_id, *, register=True):
+def register_codex(root, selected, request_id, *, register=False):
     with server(projects=True) as rpc:
         return project_for(rpc,root,selected=selected,register=register,request_id=request_id)
 
@@ -446,7 +414,8 @@ def assign_created_thread(entry,request_id):
         current=t.get("projectId")
         if current:
             return project_for(rpc,root,selected=current)
-        pid=project_for(rpc,root,selected=entry.get("project",""),register=True,request_id=request_id)
+        need(entry.get("project"),"请先选择同目录的现有项目。")
+        pid=project_for(rpc,root,selected=entry["project"],register=False,request_id=request_id)
         rpc.call("thread/metadata/update",threadId=uid,projectId=pid)
     with server(projects=True) as rpc:
         t=rpc.call("thread/read",threadId=uid,includeTurns=False)["thread"]

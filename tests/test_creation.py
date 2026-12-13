@@ -23,6 +23,9 @@ class CreateTest(RoomTest):
         self.calls = []
         self.online={s:True for s in SIDES}
         self.mock("core.creation.available",return_value=self.online)
+        self.desktopProject=str(uuid.uuid4())
+        self.mock("core.native.register_codex",return_value=self.desktopProject)
+        self.mock("core.native.assign_created_thread",return_value=self.desktopProject)
         self.mock("core.native.create_codex",side_effect=lambda e,f:self.make("codex",e,f))
         self.mock("core.native.create_agy",side_effect=lambda e,f:self.make("agy",e,f))
         for s in SIDES:
@@ -51,7 +54,7 @@ class CreateTest(RoomTest):
     def status(self):
         return panel(self.lib,"creationStatus",{"key":self.payload["requestId"]})
 
-    def cycle(self, n=5):
+    def cycle(self, n=8):
         for i in range(n):
             for s in SIDES:
                 creation.step(Library(),s)
@@ -107,15 +110,13 @@ class CreateTest(RoomTest):
         dest=self.base/"new_cwd"
         self.payload["codex"]["root"]=str(dest)
         self.begin(mkdir=True,openWorkspace=True)
-        with patch("core.native.open_codex_workspace",return_value=True) as desktop:
-            result=self.cycle()
-            desktop.assert_called_once_with(str(dest))
+        result=self.cycle()
         args={"room":result["room"],"epoch":1,"confirm":True,"title":"核查"}
         self.assertRaises(Problem,panel,self.lib,"confirmTitle",{**args,"title":"其他"})
         self.assertTrue(panel(self.lib,"confirmTitle",args)["confirmed"])
         snap=panel(self.lib,"snapshot",{"room":result["room"]})
         self.assertTrue(snap["native"]["agy"]["confirmedByUser"])
-        self.assertTrue(snap["native"]["codex"]["workspaceRequested"])
+        self.assertEqual(snap["native"]["codex"]["project"],self.desktopProject)
 
     def test_single_agent_first_message(self):
         self.begin(first="这次你自己完成核对")
@@ -157,14 +158,17 @@ class CreateTest(RoomTest):
         self.assertTrue(panel(self.lib,"desktopConfirmed",args)["confirmed"])
         self.assertTrue(panel(self.lib,"snapshot",args)["native"]["codex"]["desktopConfirmed"])
 
-    def test_skip_desktop_once(self):
+    def test_stale_panel_cannot_skip_project(self):
         self.payload["codex"]["register"]=True
         self.begin()
         with patch("core.native.register_codex",return_value="") as reg:
             result=self.cycle(4)
             self.assertEqual(result["state"],"desktopProject")
-            panel(self.lib,"creationContinue",{"key":result["key"],"confirm":True,"side":"codex","placement":"cwd"})
-            self.assertEqual(self.cycle()["state"],"complete")
+            for bypass in ("cwd","server"):
+                self.assertRaises(Problem,panel,self.lib,"creationContinue",{"key":result["key"],"confirm":True,
+                                  "side":"codex","placement":bypass})
+            self.assertEqual(self.cycle()["state"],"desktopProject")
+            self.assertEqual(self.calls,[])
             self.assertEqual(reg.call_count,1)
 
     def test_project_registration_once(self):
@@ -236,6 +240,105 @@ class CreateTest(RoomTest):
         snap=panel(self.lib,"snapshot",{"room":result["room"]})
         self.assertEqual(sum(1 for x in snap["tasks"] if not x["parent"]),1)
         self.assertEqual({x["target"] for x in snap["outbox"]},set(SIDES))
+
+
+
+    def test_legacy_omission_waits_without_creating_either_side(self):
+        self.payload["codex"].pop("register",None)
+        self.begin()
+        with patch("core.native.register_codex",return_value="") as reg:
+            result=self.cycle()
+            self.assertEqual((result["state"],self.calls),("desktopProject",[]))
+            self.assertEqual(reg.call_args.kwargs,{"register":False})
+
+    def test_failed_catalog_cannot_downgrade(self):
+        self.payload["codex"].update(register=False,placement="server")
+        self.begin()
+        with patch("core.native.register_codex",side_effect=Problem("无项目接口")) as reg:
+            result=self.cycle()
+        self.assertEqual(result["state"],"failed")
+        self.assertEqual(self.calls,[])
+        self.assertEqual(reg.call_args.kwargs,{"register":False})
+        panel(self.lib,"creationContinue",{"key":result["key"],"confirm":True})
+        self.assertEqual(self.cycle()["state"],"complete")
+        self.assertCountEqual(self.calls,SIDES)
+
+    def test_cached_ready_job_rechecks_project(self):
+        job=self.begin()
+        with database(self.lib.index) as db:
+            j=creation.lookup(db,job["key"])
+            j["codex"]["register"]=False
+            j["state"]="ready"
+            creation.record(db,j)
+        with patch("core.native.register_codex",return_value=""):
+            creation.step(self.lib,"agy")
+            result=self.cycle()
+        self.assertEqual(result["state"],"desktopProject")
+        self.assertEqual(self.calls,[])
+
+    def test_no_project_required_for_existing_codex(self):
+        with patch("core.native.register_codex",side_effect=AssertionError) as check:
+            self.begin(codex={"new":False,"id":str(uuid.uuid4())})
+            self.assertEqual(self.cycle()["state"],"complete")
+            check.assert_not_called()
+            self.assertEqual(self.calls,["agy"])
+
+    def test_pause_blocks_repair_and_rejects_manual_pair(self):
+        self.assertRaises(Problem,panel,self.lib,"desktopStatus",{"room":self.rid,"epoch":1})
+        self.begin()
+        rid=self.cycle()["room"]
+        panel(self.lib,"room_control",{"room":rid,"epoch":1,"action":"pause"})
+        with patch("core.desktop.inspect") as inspect:
+            self.assertRaises(Problem,panel,self.lib,"desktopStatus",{"room":rid,"epoch":1})
+            inspect.assert_not_called()
+
+    def test_repair_exact_chat_and_project_confirmation(self):
+        self.begin()
+        rid=self.cycle()["room"]
+        root=str(self.roots["codex"])
+        args={"room":rid,"epoch":1,"confirm":True,"session":self.newids["codex"],"root":root,"project":self.desktopProject}
+        row={"id":self.desktopProject,"path":root}
+        with patch("core.desktop.inspect",return_value={"state":"available","matches":[row]}):
+            self.assertRaises(Problem,panel,self.lib,"desktopLink",{**args,"confirm":False})
+            self.assertRaises(Problem,panel,self.lib,"desktopLink",{**args,"session":self.ids["codex"]})
+            self.assertRaises(Problem,panel,self.lib,"desktopLink",{**args,"root":str(self.path)})
+            self.assertRaises(Problem,panel,self.lib,"desktopLink",{**args,"project":str(uuid.uuid4())})
+            self.assertEqual(panel(self.lib,"desktopLink",args)["state"],"linked")
+        snap=panel(self.lib,"snapshot",{"room":rid})
+        self.assertFalse(snap["native"]["codex"].get("desktopConfirmed"))
+        self.assertTrue(snap["native"]["codex"]["desktopRequested"])
+        self.assertCountEqual(self.calls,SIDES)
+        self.assertEqual(snap["outbox"],[])
+
+    def test_repair_refuses_multiple_or_changed_project(self):
+        self.begin()
+        rid=self.cycle()["room"]
+        args={"room":rid,"epoch":1,"confirm":True,"session":self.newids["codex"],"root":str(self.roots["codex"]),"project":self.desktopProject}
+        with patch("core.native.assign_created_thread") as action:
+            for state,projects in [("other",[]),("missing",[]),("ambiguous",[{},{}])]:
+                with patch("core.desktop.inspect",return_value={"state":state,"matches":projects}):
+                    self.assertRaises(Problem,panel,self.lib,"desktopLink",args)
+            action.assert_not_called()
+
+    def test_renamed_chat_never_linked(self):
+        self.begin()
+        rid=self.cycle()["room"]
+        with patch("core.native.server") as api:
+            rpc=api.return_value.__enter__.return_value
+            rpc.call.return_value={"thread":{"name":"用户的新标题","cwd":str(self.roots["codex"]),"id":self.newids["codex"]}}
+            self.assertRaises(Problem,panel,self.lib,"desktopStatus",{"room":rid,"epoch":1})
+            self.assertEqual(rpc.call.call_count,1)
+            self.assertEqual(rpc.call.call_args.args[0],"thread/read")
+
+    def test_one_time_desktop_hint_for_current_created_session(self):
+        self.payload["codex"]["openChat"]=True
+        self.begin(first="你们两个协作完成，直接做",lead="codex")
+        rid=self.cycle()["room"]
+        with self.lib.connect(rid,False) as db:
+            ref=scalar(db,"SELECT ref FROM peers WHERE side='codex'")
+        ctx=dispatch(self.lib,"codex","room_context",{"room":rid,"ref":ref},host_session=self.newids["codex"])
+        self.assertEqual(ctx["desktopProject"]["threadId"],self.newids["codex"])
+        self.assertNotIn("desktopProject",dispatch(self.lib,"codex","room_context",{"room":rid,"ref":ref}))
 
 
 class NativeTest(RoomTest):
@@ -319,7 +422,7 @@ class NativeTest(RoomTest):
             rpc.call.side_effect=[{"data":[]},{"project":project},{"project":project},
                 {"data":[project]},{"project":project},{"thread":thread},{"turn":{"id":"turn"}},{},
                 {"thread":thread},{"data":[thread]}]
-            self.assertEqual(native.register_codex(root,"","test-key"),pid)
+            self.assertEqual(native.register_codex(root,"","test-key",register=True),pid)
             native.create_codex(entry,MagicMock())
             self.assertEqual(native.read_codex(entry)["project"],pid)
             self.assertEqual(rpc.call.call_args_list[5].kwargs["projectId"],pid)

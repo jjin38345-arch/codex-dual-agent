@@ -20,7 +20,7 @@ from core.updates import asset_name,extract_release
 ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gitattributes install.ps1 "
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
-    "core":"__init__ __main__ adapters appview base context creation native agenda intent delivery doctor files history hooks host legacy "
+    "core":"__init__ __main__ adapters appview base context creation native desktop agenda intent delivery doctor files history hooks host legacy "
            "maintenance mcp schema service spaces store updates workflow",
     "scripts":"assemble check_pair deploy release verify_host",
     "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda",

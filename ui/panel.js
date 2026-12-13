@@ -233,7 +233,9 @@ function overview(){
   const latest=room.latest.map(m=>'<button class="logline" data-do="read" data-key="'+m.seq+'"><small>'+dt(m.at)+'</small><strong>'+
     esc(m.kind==='user'?'我':names[m.source]||m.source)+'</strong><span>'+esc(m.text)+'</span></button>').join('');
   return '<div class="dashboard"><div class="metrics">'+metrics+'</div>'+
-    '<section class="box syncbox"><div class="row"><h3>两端同步</h3><div>'+(room.state==='active'?btn('openChat','打开 Codex 聊天','','link'):'')+btn('syncInfo','查看详情 ›','','link')+'</div>'+'</div><div class="endpoints">'+cluster+'</div>'+
+    '<section class="box syncbox"><div class="row"><h3>两端同步</h3><div>'+(room.state==='active'?btn('openChat','打开 Codex 聊天','','link'):'')+btn('syncInfo','查看详情 ›','','link')+'</div></div><div class="endpoints">'+cluster+'</div>'+
+    (room.state==='active'&&room.native?.codex?.new&&!room.native.codex.desktopConfirmed?
+      '<div class="desktop-fix"><span>'+(room.native.codex.project?'Codex 项目已匹配，侧栏归属待核对':'此聊天还没有关联 Codex 项目')+'</span>'+btn('desktopPanel','检查侧栏关联','','link')+'</div>':'')+
     (alerts||delays.length?'<div class="minor flag">'+(alerts?'历史存在待核对记录　':'')+(delays.length?delays.length+' 条通知待确认':'')+'</div>':'')+'</section>'+
     '<div class="pairgrid"><section class="box"><div class="row"><h3>当前分工 <small>'+pending.length+'</small></h3>'+btn('tasks','全部任务 ›','','link')+'</div>'+
     (tasks||empty('暂无待办，可直接创建任务。'))+'</section><section class="box"><div class="row"><h3>协作活动</h3><small>近 14 天 · 每格 4 小时</small></div>'+
@@ -381,7 +383,7 @@ function syncInfo(){
       (room.native?.codex?.desktopConfirmed?'已核对桌面项目与聊天归属。':
       (room.native?.codex?.project?'项目目录已核对。':'')+
       (p.root?'若桌面侧栏未显示，按 Ctrl+O 选择此目录，再在聊天菜单中移至该项目。':'')) +
-      '<div class="actions">'+btn('openChat','打开 Codex 聊天')+(p.root?btn('openCwd','打开项目目录'):'')+
+      '<div class="actions">'+btn('openChat','打开 Codex 聊天')+(p.root?btn('copyRoot','复制目录',p.root):'')+(p.root&&room.native?.codex?.new?btn('desktopPanel','检查侧栏关联'):'')+
       (room.native?.codex?.new&&!room.native.codex.desktopConfirmed?btn('confirmDesktop','已在侧栏看到','','link'):'')+'</div></div>':'')+
     '<p class="minor">会话　'+esc(p.session)+'</p><p class="minor">目录　'+esc(p.root||'仅会话')+'</p>'+
     '<p class="minor">上下文　'+esc(p.profile.window||'待确认')+' · 推理　'+esc(p.profile.effort||'待确认')+'</p>'+
@@ -558,6 +560,12 @@ async function action(op,key){
     return dialog('确认 Antigravity 标题','<p>请在原生聊天列表核对标题和项目。</p><p>'+esc(title)+'</p>',
       '标题和项目都正确',async()=>{await api('confirmTitle',{title,confirm:true});await refresh()});
   }
+  if(op==='copyRoot'){
+    try{await navigator.clipboard.writeText(key);$('dialogerror').textContent='目录已复制。'}
+    catch{inform('请选中并复制该目录 '+key)}
+    return;
+  }
+  if(op==='desktopPanel')return desktopPanel();
   if(op==='confirmDesktop'){
     const p=room.peers.find(x=>x.side==='codex');
     return dialog('核对桌面项目','<p>'+esc(p.root)+'</p><p>'+esc(room.native.codex.requestedTitle)+'</p>',
@@ -937,6 +945,7 @@ const folderBox=(label,key)=>'<div class="rootbox"><label>'+esc(label)+'<span cl
   '<input name="'+key+'" autocomplete="off" list="projectPaths" placeholder="选择已有项目或输入本地绝对路径">'+
   btn('pickRoot','选择',key)+'</span></label></div>';
 const projectOptions=items=>'<datalist id="projectPaths">'+items.map(path=>'<option value="'+esc(path)+'"></option>').join('')+'</datalist>';
+const sameFolder=(a,b)=>{const norm=s=>String(s||'').trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();return !!a&&!!b&&norm(a)===norm(b)};
 const projectList=(items,side)=>'<label>'+names[side]+' 已有项目<select name="'+side+'Project"><option value="">按目录自动匹配</option>'+
   items.map((p,i)=>'<option value="'+i+'" '+(side==='agy'&&p.folders>1?'disabled':'')+'>'+esc(p.name+' · '+p.path+(p.folders>1?'（多目录）':'')+
       (items.filter(x=>x.path===p.path).length>1?' · '+(p.hasChats?'有聊天 · ':'')+p.id.slice(-6):''))+'</option>').join('')+'</select></label>';
@@ -960,6 +969,11 @@ async function createDialog(seed=null){
     '<div class="create-options" role="group" aria-label="创建方式">'+tabButton('new','创建两个新会话')+tabButton('mixed','一新一已有')+
     tabButton('existing','配对两个已有会话')+'</div>'+
     '<div class="create-health">'+pill('Codex',info.hosts.codex)+pill('Antigravity',info.hosts.agy)+'</div>'+
+    '<div class="desk-guide" id="desktopGuide"><div class="guide-copy"><strong>第一步 · 选择 Codex 桌面项目</strong>'+
+    '<p class="minor">新项目先在 Codex 按 <kbd>Ctrl</kbd> + <kbd>O</kbd> 添加文件夹，再回来选择。已有项目可直接使用。</p></div>'+
+    '<div id="codexPick">'+projectList([],"codex")+'</div>'+
+    '<div class="guide-status"><span id="desktopNote" role="status">正在读取项目…</span>'+
+    '<button type="button" class="link" id="reloadProjects">刷新项目</button></div></div>'+
     field('共享会话名称','name','例如　论文复现与实验分析')+
     '<div id="mixedOption" hidden>'+select('保留哪端的已有聊天','keep',sides)+'</div>'+
     '<div class="toggles"><label id="sameNameLabel"><input type="checkbox" name="sameName" checked>两端同名</label>'+
@@ -967,17 +981,16 @@ async function createDialog(seed=null){
     '<label id="chatOnlyLabel" hidden><input name="chatOnly" type="checkbox" checked>只共享聊天，不授权项目文件</label></div>'+
     '<div class="create-grid" id="individual">'+Object.keys(sides).map(sideForm).join('')+'</div>'+
     '<div id="bothFolder">'+folderBox('项目目录','common')+'</div><div id="projectData">'+projectOptions(paths())+'</div>'+
-    '<div class="create-grid" id="projects"><div id="codexPick">'+projectList([],'codex')+'</div><div>'+projectList(info.projects,'agy')+'</div></div>'+
+    '<div id="projects">'+projectList(info.projects,'agy')+'</div>'+
     '<div class="toggles" id="folderPrefs"><label><input name="mkdir" type="checkbox" checked>缺少时创建目录</label>'+
-    '<label id="autoRegister"><input name="register" type="checkbox" checked>匹配并登记项目</label></div>'+
+    '<label id="autoRegister"><input name="register" type="checkbox" checked>自动登记 Antigravity 项目</label></div>'+
     '<div class="create-grid">'+select('默认牵头方','lead',sides)+select('协商方式','mode',collaborationModes)+'</div>'+
     '<details class="advanced"><summary>高级设置</summary><div id="fileOptions">'+
     select('文件交接策略','handoff',policies)+area('允许跨目录交接的文件 · 每行一个相对路径','deliverables','',false)+
     area('只读区域 · 每行一个相对路径','zones','',false)+
     '<p class="hint">跨目录仅交接清单内的文件。Office 文档使用修订副本。</p></div>'+
     '<div class="create-grid">'+Object.keys(sides).map(s=>'<div id="'+s+'ModelBox">'+modelInput(s,info.models[s])+'</div>').join('')+'</div>'+
-    '<div id="openCwdLabel"><label><input type="checkbox" name="openChat" checked>打开新建的 Codex 聊天，首次协作时尝试关联同目录桌面项目</label>'+select('Codex 新项目','placement',{desktop:'优先桌面侧栏 · 必要时按 Ctrl+O 确认目录',server:'直接登记项目 · 侧栏可能不会立即显示'})+
-    '<label><input type="checkbox" name="openWorkspace" checked>尝试在 Codex 中打开新目录</label></div></details>'+
+    '<div id="openCwdLabel"><label><input type="checkbox" name="openChat" checked>打开新建的 Codex 聊天，首次协作时核对同目录桌面项目</label></div></details>'+
     area('首个任务（可选）','first','',false)+
     '<div class="consent-note" id="creationHint"></div>'+
     '<div id="existingReview" hidden></div>'+
@@ -985,7 +998,7 @@ async function createDialog(seed=null){
     '创建并自动配对',async a=>{
       const both=method==='existing',only=both&&a.chatOnly;
       const config={confirm:!!a.confirm,name:a.name.trim(),mode:a.mode,lead:a.lead,
-        first:a.first.trim(),mkdir:!both&&!!a.mkdir,register:!both&&!!a.register,openWorkspace:!!a.openWorkspace,
+        first:a.first.trim(),mkdir:!both&&!!a.mkdir,register:!both&&!!a.register,
         handoff:only?'local':a.handoff,deliverables:only?[]:lines(a.deliverables),readonly:only?[]:lines(a.zones)};
       for(const side of Object.keys(sides)){
         const create=method==='new'||(method==='mixed'&&a.keep!==side);
@@ -993,9 +1006,11 @@ async function createDialog(seed=null){
         const chosen=catalog[side][a[side+'Project']];
         config[side]={new:create,root,title:create?(a.sameName?a.name:a[side+'Name']).trim():'',
           model:create?a[side+'Model'].trim():'',id:create?'':a[side+'Id'].trim(),
-          register:side==='codex'&&create&&!!a.register&&info.supportsProjects!==false,placement:a.placement,
+          register:side==='codex'&&create,placement:'desktop',
           openChat:side==='codex'&&create&&!!a.openChat,
-          project:chosen?.path===root?chosen.id:''};
+          project:(side==='agy'||create)&&chosen&&sameFolder(chosen.path,root)?chosen.id:''};
+        if(side==='codex'&&create&&!config[side].project&&catalog.codex.filter(p=>sameFolder(p.path,root)).length>1)
+          throw new Error('这个文件夹对应多个项目，请选择一个 Codex 项目。');
       }
       const signature=JSON.stringify(config);
       if(lastSubmission&&signature!==lastSubmission)key=requestId();
@@ -1042,19 +1057,27 @@ async function createDialog(seed=null){
     }
     f('zones').value=(seed.readonly||[]).join('\n');
   }
+  function setSubmitLabel(){
+    const wantsCodex=method==='new'||(method==='mixed'&&f('keep').value!=='codex');
+    const missing=wantsCodex&&!catalog.codex[f('codexProject').value];
+    $('ok').textContent=method==='existing'?'核对配对':missing?'继续核对项目':'创建并自动配对';
+    f('confirm').parentElement.lastChild.textContent=missing?'同意登记完成后自动创建并配对，在本机归档可见历史。':'同意在本机归档这两个聊天的可见历史并开启双向协作。';
+  }
   const invalidate=()=>{
     if(preview){
       preview=null;
       $('existingReview').hidden=true;
       for(const s of Object.keys(sides))$(s+'Resolved').textContent='';
     }
-    $('ok').textContent=method==='existing'?'核对配对':'创建并自动配对';
+    setSubmitLabel();
     $('dialogerror').textContent='';
   };
   const renderForm=()=>{
     const mixed=method==='mixed', both=method==='existing',only=both&&f('chatOnly').checked;
     const shared=f('sameRoot').checked,same=f('sameName').checked;
-    $('openCwdLabel').hidden=both||mixed&&f('keep').value==='codex';
+    const wantsCodex=!both&&(!mixed||f('keep').value!=='codex');
+    $('desktopGuide').hidden=!wantsCodex;$('openCwdLabel').hidden=!wantsCodex;
+    $('autoRegister').hidden=mixed&&f('keep').value==='agy';
     $('folderPrefs').hidden=both;
     $('mixedOption').hidden=!mixed;$('sameNameLabel').hidden=both;
     $('chatOnlyLabel').hidden=!both;f('sameRoot').parentElement.hidden=only;
@@ -1076,12 +1099,22 @@ async function createDialog(seed=null){
       if(showTitle&&!f(side+'Name').value)f(side+'Name').value=f('name').value;
       const path=shared?f('common').value:f(side+'Root').value;
       const selector=f(side+'Project');
-      if(catalog[side][selector.value]?.path!==path){
-        const matching=catalog[side].filter(p=>p.path===path&&(side==='codex'||p.folders===1));
+      if(!sameFolder(catalog[side][selector.value]?.path,path)){
+        const matching=catalog[side].filter(p=>sameFolder(p.path,path)&&(side==='codex'||p.folders===1));
         const index=matching.length===1?catalog[side].indexOf(matching[0]):-1;
         selector.value=index===-1?'':String(index);
       }
     }
+    if(wantsCodex){
+      const path=f(shared?'common':'codexRoot').value.trim();
+      const active=catalog.codex[f('codexProject').value];
+      const count=catalog.codex.filter(p=>sameFolder(p.path,path)).length;
+      $('desktopNote').textContent=active?'已匹配 · '+active.path:info.supportsProjects===false?'列表暂不可用，提交后仍会核对，不会跳过。':
+        !path?'请选择项目，或在下方输入新目录。':count>1?'同目录存在多个项目，请在上方选择。':
+        '目录待登记。继续后先核对项目，两端聊天暂不创建。';
+      $('desktopGuide').classList.toggle('matched',!!active);
+    }
+    setSubmitLabel();
     $('dialogbody').querySelectorAll('[data-method]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.method===method)));
   };
   for(const b of $('dialogbody').querySelectorAll('[data-method]'))b.onclick=()=>{
@@ -1102,13 +1135,50 @@ async function createDialog(seed=null){
   wire('agy');wire('codex');renderForm();
   f('name').focus();
   const anchor=$('codexPick');
-  api('codexProjects').then(data=>{
-    if(!anchor.isConnected||busy||preview)return;
-    info.supportsProjects=data.available;catalog.codex=data.projects;
-    anchor.innerHTML=projectList(catalog.codex,'codex');
-    $('projectData').innerHTML=projectOptions(paths());
-    wire('codex');renderForm();
-  }).catch(()=>{info.supportsProjects=false});
+  async function reload(){
+    const refresh=$('reloadProjects');refresh.disabled=true;
+    $('desktopNote').textContent='正在读取项目…';
+    try{
+      const data=await api('codexProjects');
+      if(!anchor.isConnected||preview)return;
+      const previous=catalog.codex[f('codexProject').value]?.id;
+      info.supportsProjects=data.available;catalog.codex=data.projects;
+      anchor.innerHTML=projectList(catalog.codex,'codex');
+      const chosen=catalog.codex.findIndex(p=>p.id===previous&&sameFolder(p.path,f(f('sameRoot').checked?'common':'codexRoot').value));
+      f('codexProject').value=chosen<0?'':String(chosen);
+      $('projectData').innerHTML=projectOptions(paths());wire('codex');
+    }catch{info.supportsProjects=false}
+    finally{
+      if(anchor.isConnected&&!preview){refresh.disabled=false;renderForm()}
+    }
+  }
+  $('reloadProjects').onclick=reload;
+  reload();
+}
+async function desktopPanel(){
+  const frozen={room:rid,epoch:room.epoch};
+  const status=await api('desktopStatus',frozen);
+  if(rid!==frozen.room||room.epoch!==frozen.epoch)return;
+  const project=status.matches[0];
+  const state=status.state;
+  const copy={
+    missing:'先在 Codex 按 Ctrl+O 添加下方目录，再点“重新检查”。保留已有聊天，不需要新建。',
+    ambiguous:'有多个同目录的项目。请在 Codex 原生聊天菜单中选择“移至项目”，再核对侧栏。插件不会自动选择。',
+    other:'原聊天已有其他项目归属。请在 Codex 中确认，原分组不会自动更改。',
+    linked:status.confirmed?'已核对项目和桌面侧栏归属。':'项目目录与聊天已匹配。若仍在“最近”，打开原聊天，选择“移至项目”并核对侧栏。',
+    available:'已找到唯一匹配的项目。确认后会把原聊天关联到该项目，再打开原聊天供你核对。'
+  };
+  const target='<div class="desk-guide"><strong>'+esc(status.title)+'</strong><p class="project-path">'+esc(status.root)+'</p>'+
+    '<p class="minor">'+esc(copy[state])+'</p></div>';
+  const buttons='<div class="actions">'+btn('copyRoot','复制目录',status.root)+btn('openChat','打开原聊天')+
+    btn('desktopPanel','重新检查')+(state==='linked'&&!status.confirmed?btn('confirmDesktop','已在侧栏看到','','link'):'')+'</div>';
+  const ready=state==='available';
+  dialog('Codex 侧栏关联',target+buttons,ready?'关联已有聊天':'',ready?async()=>{
+    await api('desktopLink',{...frozen,root:status.root,session:status.id,project:project.id,confirm:true});
+    await refresh();
+    try{await api('openCodexChat',frozen)}catch{inform('已关联项目，请在 Codex 打开原聊天核对。')}
+    await desktopPanel();
+  }:null);
 }
 async function showCreation(key,cached){
   const job=cached||await api('creationStatus',{key});
@@ -1127,12 +1197,14 @@ async function showCreation(key,cached){
   };
   const failed=job.state==='failed', waiting=job.state==='project'||job.state==='offline';
   const controls=job.state==='desktopProject'?'<div class="actions">'+
-    btn('projectChoice','已选目录，立即核对',key+':desktop','primary')+btn('projectChoice','仅按工作目录创建',key+':cwd')+
-    btn('projectChoice','直接登记，稍后核对侧栏',key+':server')+btn('dismissJob','停止创建',key,'link')+'</div>':failed||waiting?'<div class="actions">'+btn('editJob',job.uncertain?'改用已有聊天':'重新选择项目或改用已有聊天',key)+
+    btn('projectChoice','已添加，立即核对',key+':desktop','primary')+btn('editJob','重新选择项目',key)+
+    btn('dismissJob','停止创建',key,'link')+'</div>':failed||waiting?'<div class="actions">'+btn('editJob',job.uncertain?'改用已有聊天':'重新选择项目或改用已有聊天',key)+
     btn('dismissJob','停止创建',key,'link')+'</div>':'';
   const notice='<div class="pairing-progress"><div class="row"><strong>'+esc(job.name)+'</strong>'+tag(statuses[job.state]||'核对中')+'</div>'+
     Object.keys(sides).map(line).join('')+'<p class="hint" role="status">'+esc(job.detail)+'</p>'+
-    (job.state==='desktopProject'?'<p class="project-path">'+esc(job.codex.root)+'</p>':'')+
+    (job.state==='desktopProject'?'<div class="desk-guide"><strong>在 Codex 桌面端添加项目</strong>'+
+      '<p class="project-path">'+esc(job.codex.root)+'</p>'+btn('copyRoot','复制目录',job.codex.root,'link')+
+      '<p class="minor">项目就绪后将自动继续，不要手动新建聊天。</p></div>':'')+
     (job.state==='project'?'<p class="project-path">'+esc(job.agy.root)+'</p>':'')+
     '<p class="minor">关闭窗口后，创建进度仍会保留。可从“新建共享会话”返回查看。</p></div>';
   dialog('配对进度',notice+controls,failed&&!job.uncertain?'继续创建':'',failed&&!job.uncertain?
@@ -1153,18 +1225,25 @@ async function showCreation(key,cached){
 async function editCreation(key){
   const job=await api('creationStatus',{key}), info=await api('creationOptions');
   const side=job.uncertain||(job.side==='codexProject'?'codex':['codex','agy'].includes(job.side)&&job.state!=='project'?job.side:'agy');
+  const projects=side==='codex'&&!job[side].id?await api('codexProjects'):{projects:[]};
   const entry=job[side],locked=entry.new&&entry.id;
   dialog('继续创建 · '+names[side],'<p class="hint">'+esc(job.detail)+'</p>'+
     (locked?'<p>已创建的原生聊天会保留在原项目中。</p>':folderBox('项目目录','root')+
       projectOptions(info.projects.map(p=>p.path))+check('需要时创建文件夹','mkdir'))+
-    (job.side==='codexProject'?check('当前版本不支持项目登记，改为只关联工作目录','skipProject'):'')+
+    (job.side==='codexProject'?projectList(projects.projects,'codex')+'<p class="hint">请使用 Codex 桌面端已经添加的目录。若有多个同名项目，按目录及编号选择。</p>':'')+
     field('改用已有聊天','existing','原生链接、聊天编号或配对码',!!job.uncertain||!!locked)+
     '<p class="hint">另一端已经创建的聊天将保留。插件不会删除或覆盖原生记录。</p>'+
     check('已核对本次选择，允许本机归档并配对。','confirm',true),'继续创建',async a=>{
-      const result=await api('creationContinue',{key,side,...a,confirm:true,skipProject:!!a.skipProject,mkdir:!!a.mkdir});
+      const picked=projects.projects[a.codexProject];
+      const result=await api('creationContinue',{key,side,...a,project:picked&&sameFolder(picked.path,a.root)?picked.id:'',confirm:true,mkdir:!!a.mkdir});
       await showCreation(key,result);
     });
   if(!locked)$('dialogform').elements.namedItem('root').value=entry.root;
+  const selectProject=$('dialogform').elements.namedItem('codexProject');
+  if(selectProject)selectProject.onchange=()=>{
+    const chosen=projects.projects[selectProject.value];
+    if(chosen)$('dialogform').elements.namedItem('root').value=chosen.path;
+  };
 }
 
 function autoCard(t){

@@ -12,7 +12,7 @@ from .base import Problem, dumps, need, now, token
 from .service import panel
 from .host import UI, etag, pulse
 
-URI="ui://dual-agent/center-v4.html"
+URI=f"ui://dual-agent/center-{__version__}.html"
 MIME="text/html;profile=mcp-app"
 
 

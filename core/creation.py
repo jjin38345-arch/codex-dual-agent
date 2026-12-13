@@ -17,7 +17,7 @@ from .spaces import title
 DDL = """CREATE TABLE IF NOT EXISTS pair_jobs(
  id TEXT PRIMARY KEY, digest TEXT, state TEXT, job TEXT, updated REAL)"""
 FINAL = ("complete","dismissed")
-ACTIONS = ("creationOptions","creationStart","creationStatus","creationContinue","creationDismiss","openCodexWorkspace","codexProjects","openCodexChat","desktopConfirmed")
+ACTIONS = ("creationOptions","creationStart","creationStatus","creationContinue","creationDismiss","openCodexWorkspace","codexProjects","openCodexChat","desktopConfirmed","desktopStatus","desktopLink")
 NAMES = {"codex":"Codex","agy":"Antigravity"}
 
 
@@ -46,7 +46,10 @@ def record(db, job):
 
 
 def public(job):
-    return {k:v for k,v in job.items() if k not in ("lease","expires","first","digest","watchUntil","lastCheck","generation")}
+    result={k:v for k,v in job.items() if k not in ("lease","expires","first","digest","watchUntil","lastCheck","generation","checkingProject")}
+    if job.get("checkingProject") and job["state"]=="working":
+        result["state"]="desktopProject"
+    return result
 
 
 def active(db):
@@ -114,10 +117,11 @@ def validate_entry(lib, db, side, raw):
     if raw.get("project"):
         result["project"] = identity(raw["project"],side)
     if side=="codex" and raw["new"]:
-        result["register"]=raw.get("register") is True or bool(result["project"])
-        result["placement"]=raw.get("placement","desktop")
+        # Stale panels sometimes sent false after a catalog timeout.
+        # Never allow that to turn a project chat into an unassigned thread.
+        result["register"]=True
+        result["placement"]="desktop"
         result["openChat"]=raw.get("openChat") is True
-        need(result["placement"] in ("desktop","server"),"Codex 项目方式无效。")
     return result
 
 
@@ -132,8 +136,7 @@ def preflight(lib, job):
     for side in SIDES:
         if not hosts[side]:
             return "offline","等待 "+NAMES[side]+" 加载当前版本的插件和创建接口。"
-    if (job["codex"].get("register") and not job["codex"].get("projectReady") and
-            not job["codex"]["id"] and not hosts.get("offline")):
+    if (job["codex"]["new"] and not job["codex"].get("projectReady") and not job["codex"]["id"]):
         return "codexProject","准备匹配 Codex 桌面项目。"
     if job["agy"]["root"]:
         entry = job["agy"]
@@ -177,9 +180,6 @@ def submit(lib, args):
         for side in SIDES:
             entry=job[side]
             if entry["root"]:
-                if side=="codex" and entry["new"] and args.get("openWorkspace") is True:
-                    from .maintenance import folder
-                    entry["openWorkspace"]=not folder(entry["root"]).exists()
                 entry["root"] = directory(lib,entry["root"],create=args.get("mkdir") is True and entry["new"])
             if not entry["new"]:
                 need(not any(j[side].get("id")==entry["id"] for j in active(db)),"此聊天已有创建请求，请继续之前的进度。")
@@ -191,6 +191,9 @@ def submit(lib, args):
 def manage(lib, name, args):
     if name=="codexProjects":
         return native.project_catalog()
+    if name in ("desktopStatus","desktopLink"):
+        from .desktop import reconcile
+        return reconcile(lib,args,apply=name=="desktopLink")
     if name=="desktopConfirmed":
         rid=args.get("room")
         with lib.connect(rid) as db:
@@ -225,7 +228,7 @@ def manage(lib, name, args):
             need(meta["state"]=="active" and meta["epoch"]==args.get("epoch"),"请刷新当前配对。")
             root=scalar(db,"SELECT root FROM peers WHERE side='codex'")
         need(root,"此端未设置工作目录。")
-        return {"opened":native.open_codex_workspace(directory(lib,root)),"root":root}
+        return {"opened":False,"root":directory(lib,root),"hint":"请在 Codex 按 Ctrl+O 添加该目录。"}
     if name=="creationOptions":
         return options(lib)
     if name=="creationStart":
@@ -238,7 +241,9 @@ def manage(lib, name, args):
                 job["watchUntil"]=now()+12
                 record(db,job)
             return public(job)
-        need(job["state"]!="working","正在等待客户端返回，请稍后核对。")
+        need(job["state"]!="working" or job.get("checkingProject"),"正在等待客户端返回，请稍后核对。")
+        if job.get("checkingProject") and job["state"]=="working":
+            job.update(state="desktopProject",checkingProject=False)
         if name=="creationDismiss":
             need(args.get("confirm") is True,"请确认停止此创建请求。")
             return record(db,{"key":job["key"],"state":"dismissed","detail":"已停止，原生聊天仍保留。"})
@@ -250,12 +255,9 @@ def manage(lib, name, args):
         entry=job[side]
         need(not job.get("room"),"共享会话已建立，请在该会话中继续。")
         if args.get("placement") and side=="codex" and job["state"]=="desktopProject":
-            need(args["placement"] in ("server","desktop","cwd"),"请核对项目选项。")
-            entry["placement"]=args["placement"]
-            entry["register"]=args["placement"]!="cwd"
-            entry["openAttempted"]=True
-            if not entry["register"]:
-                entry["project"]=""
+            need(args["placement"]=="desktop","请先在 Codex 中添加项目，再继续配对。")
+            entry["placement"]="desktop"
+            entry["register"]=True
         if args.get("recoveredId"):
             need(job.get("uncertain")==side and entry["new"] and not entry["id"],"此端已有明确创建结果。")
             entry["id"]=identity(args.get("recoveredId"),side)
@@ -271,8 +273,9 @@ def manage(lib, name, args):
             entry["root"] = directory(lib,args["root"],create=args.get("mkdir") is True and entry["new"])
             entry["project"] = identity(args["project"],side) if args.get("project") else ""
             entry.pop("projectReady",None)
-            if side=="codex" and args.get("skipProject") is True:
-                entry["register"]=False
+            if side=="codex" and entry["new"]:
+                entry["register"]=True
+                entry["placement"]="desktop"
             entry["verified"] = False
             entry.pop("attempted",None)
         if job.get("uncertain"):
@@ -304,7 +307,8 @@ def claim_step(lib, worker):
             # Re-check using the host API only while the user is following this job.
             if worker!="codex" or job.get("watchUntil",0)<now() or job.get("lastCheck",0)+5>now():
                 continue
-            job.update(state="codexProject",lastCheck=now())
+            job.update(state="working",side="codexProject",checkingProject=True,lease=token(),
+                       lastCheck=now(),expires=now()+70)
         elif state=="working":
             side=job["side"]
             if side in SIDES and job[side]["new"] and not job[side]["id"]:
@@ -317,6 +321,8 @@ def claim_step(lib, worker):
                 continue
             try:
                 job["state"], job["detail"] = preflight(lib,job)
+                if job["state"] in ("project","register"):
+                    job["side"]="agy"
             except (Problem,OSError) as ex:
                 job.update(state="failed",detail=str(ex) if isinstance(ex,Problem) else "请核对项目目录是否可访问。")
             if state==job["state"]:
@@ -333,6 +339,15 @@ def claim_step(lib, worker):
             job.update(state="working",side="project",lease=token(),expires=now()+35,
                        detail="正在登记 Antigravity 项目…")
         elif state=="ready":
+            # A stale build may have queued an ungrouped thread. Check before either side is created.
+            if job["codex"]["new"] and not job["codex"]["id"] and not job["codex"].get("projectReady"):
+                if worker=="codex":
+                    with database(lib.index) as db:
+                        current=lookup(db,job["key"])
+                        if current["state"]=="ready" and current.get("generation")==job.get("generation"):
+                            current.update(state="waiting",detail="升级后重新核对 Codex 项目。")
+                            record(db,current)
+                continue
             # Verify a supplied existing chat before creating its counterpart.
             order = sorted(("agy","codex"),key=lambda s:job[s]["new"])
             side=next((s for s in order if not job[s]["verified"]),"pair")
@@ -425,13 +440,9 @@ def step(lib, worker):
         if side=="codexProject":
             entry=job["codex"]
             root=directory(lib,entry["root"])
-            auto=entry.get("placement")=="server"
-            entry["project"]=native.register_codex(root,entry["project"],job["key"],register=auto)
+            entry["project"]=native.register_codex(root,entry["project"],job["key"],register=False)
+            job.pop("checkingProject",None)
             if not entry["project"]:
-                if not entry.get("openAttempted") and entry.get("openWorkspace"):
-                    entry["openAttempted"]=True
-                    save_progress(lib,job)
-                    native.open_codex_workspace(root)
                 job.update(state="desktopProject",lastCheck=now(),
                            detail="在 Codex 按 Ctrl+O 选择下方目录。桌面端登记后将自动继续，不需要再新建聊天。")
                 return save_progress(lib,job)
@@ -465,16 +476,16 @@ def step(lib, worker):
         if not entry["id"]:
             need(entry["new"],"请填写已有聊天编号。")
             need(side!="codex" or native.codex_exe(),"请安装可用的 Codex CLI。")
+            if side=="codex":
+                need(entry.get("projectReady") and entry.get("project"),"请先选择已登记的 Codex 项目。")
             started=True
             create = native.create_agy if side=="agy" else native.create_codex
             entry.update(create(entry,save))
         verify = native.read_agy if side=="agy" else native.read_codex
         entry["evidence"]=verify(entry)
-        if (side=="codex" and entry.get("openWorkspace") and not entry["evidence"].get("project")
-                and not entry.get("openAttempted")):
-            entry["openAttempted"]=True
-            save_progress(lib,job)
-            entry["evidence"]["workspaceRequested"]=native.open_codex_workspace(entry["root"])
+        if side=="codex" and entry["new"]:
+            need(entry.get("project") and entry["evidence"].get("project")==entry["project"],
+                 "Codex 项目未核实，请不要重新创建聊天。")
         entry["verified"]=True
         job.update(state="ready",detail=NAMES[side]+" 聊天已验证。")
     except Exception as exc:

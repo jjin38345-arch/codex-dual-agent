@@ -68,7 +68,7 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 ## v4.2 创建和调度
 
 - creation.py 将人类界面的创建请求写入插件 registry.db。两端工作线程使用事务领取各自的操作。先验证已有聊天，每一步拿到原生 ID 就立即保存。未确认的请求保留进度，禁止无条件重发。完成后只保留幂等键与配对回执。
-- native.py 先通过安装版本的实验性 project/list 和 project/read 验证项目。优先桌面模式等待用户在原生客户端确认缺少的目录，直接登记模式可选 project/create。thread/start 携带已核实的 projectId。桌面客户端使用另一套本地 ID，不能直接传给项目接口。Codex App Server 继续使用 最小 turn/start、thread/name/set 和新连接的 thread/read、thread/list。Antigravity 由宿主 Sidecar 使用 agentapi new-conversation、get-conversation-metadata。项目注册使用 agy --new-project 和空输入流，重新读取项目目录映射。任何接口都不代替用户授予权限。
+- native.py 先通过安装版本的实验性 project/list 和 project/read 验证项目。新建 Codex 聊天前必须匹配已有项目。缺少项目时等待用户在桌面客户端添加目录，禁止自动降级到未分组聊天。thread/start 携带已核实的 projectId。桌面客户端使用另一套本地 ID，不能直接传给项目接口。Codex App Server 继续使用最小 turn/start、thread/name/set 和新连接的 thread/read、thread/list。Antigravity 由宿主 Sidecar 使用 agentapi new-conversation、get-conversation-metadata。项目注册使用 agy --new-project 和空输入流，重新读取项目目录映射。任何接口都不代替用户授予权限。
 - intent.py 仅接收新的原生提交和面板输入。agenda.py 以主任务和一组子任务表示有向无环图。依赖引用步骤 key，落库后使用不可复用的任务 ID。task 的 spec 保存能力、交接、评审和版本证据，原有手工任务保持兼容。
 - room_task 新增 collaborate、decompose、recover。room_control profile 上报工具、环境、技能和负载。room_report 的 assess 必须早于 accept 或 rework。模型在执行阶段先读 room_context.next，处理本人可执行步骤。同一轮内的连续步骤不产生自我通知。
 - 回滚使用安装器上次的完整插件备份，数据目录保持当前值。回滚前暂停未完成任务，保留新版本数据。旧版本不具备新建队列和任务图调度能力，重新安装新版后再恢复。
