@@ -43,11 +43,11 @@ def state(db):
 
 
 def checkpoint(lib, rid):
-    with lib.connect(rid, False) as db:
+    with lib.connect(rid) as db:
         snap = state(db)
         snap.update({"epoch":get(db,"room")["epoch"],"saved":now()})
-    folder = lib.path(rid) / "checkpoints"
-    atomic(folder / "latest.json", dumps(snap))
+        folder = lib.path(rid) / "checkpoints"
+        atomic(folder / "latest.json", dumps(snap))
     return snap["through"]
 
 

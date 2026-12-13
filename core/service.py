@@ -264,6 +264,9 @@ def configure_roots(lib,rid,a):
 
 def panel(lib, name, a):
     rid = a.get("room")
+    if name in ("spaceChange","deletePreview","deleteSpace"):
+        from .spaces import manage
+        return manage(lib, name, a)
     if name=="legacyPairs":
         return old_pairs(lib)
     if name=="configureRoots":
@@ -272,7 +275,8 @@ def panel(lib, name, a):
         from .maintenance import maintenance
         return maintenance(lib,name,a)
     if name=="list":
-        return {"version":__version__,"rooms":lib.list(True),"data":str(lib.root)}
+        from .spaces import catalog
+        return {"version":__version__,"rooms":catalog(lib),"data":str(lib.root),"spaceMenu":True}
     if name=="offer":
         return lib.offer(a["side"],a["session"])
     if name=="preview":

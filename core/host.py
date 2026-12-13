@@ -107,8 +107,10 @@ def open_panel(lib):
 
 
 def etag(lib,rid):
+    if not (lib.path(rid)/"conversation.db").is_file():
+        return "removed"
     with lib.connect(rid,False) as db:
-        data = [current_seq(db),get(db,"room")["epoch"],
+        data = [current_seq(db),get(db,"room")["epoch"],get(db,"display",{}),
                 rows(db,"SELECT side,read_seq,hook_seen,last_sync FROM peers"),
                 scalar(db,"SELECT max(updated) FROM outbox"),bool(pulse(lib))]
     return hashlib.sha256(dumps(data).encode()).hexdigest()[:16]
@@ -243,7 +245,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 for _ in range(35):
                     if s.done.wait(.45) or signature != etag(s.lib,args["room"]):
                         break
-                data = {"changed":signature!=etag(s.lib,args["room"])}
+                latest=etag(s.lib,args["room"])
+                data = {"changed":signature!=latest, "removed":latest=="removed"}
             else:
                 data = panel(s.lib,action,args)
             self.reply(data)

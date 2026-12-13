@@ -203,8 +203,9 @@ class Install:
 
     def register(self):
         expected=load(self.market/"plugins"/NAME/".codex-plugin/plugin.json")["version"]
-        add=self.cplugin("marketplace","add",str(self.market))
-        need(add.get("marketplaceName")==MARKET,"Codex 本地市场名称不符")
+        if not self.old:
+            add=self.cplugin("marketplace","add",str(self.market))
+            need(add.get("marketplaceName")==MARKET,"Codex 本地市场名称不符")
         data=self.cplugin("add",SLOT)
         need(data.get("version")==expected,"Codex 安装版本不符")
         installed=self.cplugin("list","--marketplace",MARKET)
@@ -225,6 +226,20 @@ class Install:
 
     def install(self):
         self.prepare()
+        if self.old:
+            # Upgrade installed components only. Do not re-register the marketplace,
+            # change trust, enable a disabled host plugin, or edit the host config.
+            installed=self.cplugin("list","--marketplace",MARKET).get("installed",[])
+            selected=next((x for x in installed if x["pluginId"]==SLOT),None)
+            need(selected and selected.get("enabled") and
+                 Path(selected["source"]["path"]).resolve()==self.market/"plugins"/NAME,
+                 "本地插件未启用或来源已变化，请先在客户端核对")
+            need(self.market.is_dir() and self.agypath.is_dir(),"插件目录缺失，请先核对当前安装")
+            need(not (self.config_state().get("plugins") or {}).get("enabled") is False,
+                 "Antigravity 的插件已禁用，保持原设置")
+            from core.maintenance import busy
+            from core.store import Library
+            need(not busy(Library(self.data)),"协作正在进行，请在任务空闲时升级")
         key=time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
         backup=assert_under(self.backups/key,self.backups)
         stage=assert_under(self.app/"staging"/key,self.app)
@@ -237,11 +252,12 @@ class Install:
         previous={"agy":self.agypath.is_dir(),"market":self.market.is_dir(),"config":self.config_state(),
                   "location":read_json(self.local),"previous":self.old,"stamp":key}
         prior=Path(os.environ.get("ANTIGRAVITY_APP_DATA_DIR",self.config.parent/"antigravity"))/"plugin_data"/NAME/"state.json"
-        if prior.is_file() and not prior.is_symlink():
+        if not self.old and prior.is_file() and not prior.is_symlink():
             cp(prior,backup/"v3-binding-snapshot.json")
         previous["previous"]={"version":self.old.get("version"),"backup":self.old.get("backup")} if self.old else {}
         if self.old:
             cp(self.record,backup/"installed-before.json")
+        previous["managedConfig"]=not bool(self.old)
         write_json(backup/"before.json",previous)
         self.stop()
         changed=[]
@@ -252,9 +268,11 @@ class Install:
                     snapshot_tree(dest,backup/name,root,backup)
                 changed.append(name)
                 overlay(src,dest,root,backup/name if previous[name] else None,backup)
-            write_json(self.local,{**(previous.get("location") or {}),"data":str(self.data)})
-            self.configure()
-            changed.append("config")
+            if not previous.get("location"):
+                write_json(self.local,{"data":str(self.data)})
+            if previous["managedConfig"]:
+                self.configure()
+                changed.append("config")
             from core.store import Library
             Library(self.data)
             changed.append("registered")
@@ -263,7 +281,7 @@ class Install:
                 listing=run([self.agy,"plugin","list","--json"],want_json=True)
                 plugins=listing if isinstance(listing,list) else listing.get("plugins",[])
                 need(any(p.get("name")==NAME and p.get("version")==VERSION and p.get("enabled") for p in plugins),
-                     "Antigravity 没有列出启用的 4.0.0")
+                     "Antigravity 没有列出启用的 "+VERSION)
             write_json(self.record,{"version":VERSION,"backup":key,"data":str(self.data),
                 "agyHash":tree_sha(self.agypath),"marketHash":tree_sha(self.market),
                 "codexCache":plugin["installedPath"],"config":self.config_state()})
@@ -284,7 +302,7 @@ class Install:
                 self.cplugin("marketplace","remove",MARKET)
             except (Problem,OSError) as ex:
                 errors.append(str(ex))
-        if "config" in changed:
+        if "config" in changed and previous.get("managedConfig",True):
             self.configure(previous["config"])
         for name,path,root in (("agy",self.agypath,self.config/"plugins"),("market",self.market,self.app)):
             if name not in changed:

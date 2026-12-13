@@ -37,7 +37,7 @@ def folder(value):
 
 def relative_files(root):
     # Only known storage areas are migrated. Never ingest a sibling project.
-    for sub in ("registry.db","settings.json","rooms","backups"):
+    for sub in ("registry.db","settings.json","rooms","backups","exports"):
         top=root/sub
         if not top.exists():
             continue

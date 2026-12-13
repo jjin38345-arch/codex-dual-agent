@@ -9,20 +9,28 @@
 </head>
 <body>
 <div id="app">
-  <aside class="rail" id="rail">
-    <div class="brand"><img src="/mark.svg" alt=""><div>协作中心<small>DUAL AGENT <span id="version"></span></small></div>
-      <button class="icon mobile" data-do="rooms" aria-label="关闭聊天列表">×</button></div>
-    <button class="create" data-do="pair">＋　配对已有聊天</button>
-    <div class="railtitle">项目空间</div>
-    <div class="rooms" id="rooms"></div>
+  <button id="shade" aria-label="关闭会话列表" data-do="closeRail" tabindex="-1" hidden></button>
+  <aside class="rail" id="rail" aria-label="共享会话侧栏">
+    <div class="brand"><img src="/mark.svg" alt=""><div>协作中心<small>DUAL AGENT</small></div>
+      <button class="icon" data-do="closeRail" data-icon="rail" aria-label="收起侧栏" title="收起侧栏"></button></div>
+    <button class="sideaction create" data-do="pair" data-icon="new">新建共享会话</button>
+    <label class="findspace" data-icon="search"><input type="search" autocomplete="off" id="spaceQuery" placeholder="搜索共享会话" aria-label="搜索共享会话"></label>
+    <div class="spacefilters" aria-label="会话筛选">
+      <button data-do="showLive" aria-pressed="true">会话 <span id="liveCount"></span></button>
+      <button data-do="showArchived" aria-pressed="false">已归档 <span id="archivedCount"></span></button>
+    </div>
+    <div class="rooms" id="rooms" aria-label="会话列表"></div>
     <div class="railfoot">
-      <button data-do="code">生成配对码</button><button data-do="doctor">连接诊断</button><button data-tab="settings">系统与维护</button>
-      <div class="disk"><span class="dot"></span> 本机存储<span id="data">等待连接</span></div>
+      <div class="footline"><button data-do="code" data-icon="link">配对码</button><button data-do="doctor" data-icon="pulse">连接诊断</button></div>
+      <button data-tab="settings" data-icon="settings" class="footsettings">设置<span id="version"></span></button>
+      <div class="disk"><span class="dot"></span><span id="data">本机存储</span></div>
     </div>
   </aside>
+  <div id="spaceMenu" role="menu" aria-label="共享会话操作" hidden></div>
   <main>
     <header class="mast">
-      <div class="logo"><img src="/mark.svg" alt="">协作中心</div>
+      <button class="icon" id="openRail" data-do="rooms" data-icon="rail" aria-label="打开会话侧栏" title="打开会话侧栏"></button>
+      <div class="logo"><img src="/mark.svg" alt=""><span id="pageTitle">协作中心</span></div>
       <nav id="tabs" aria-label="视图" hidden>
         <button data-tab="overview">概览</button><button data-tab="chat">共同会话</button><button data-tab="tasks">任务</button>
         <button data-tab="files">文件</button><button data-tab="decisions">决策</button>
@@ -36,12 +44,14 @@
       <button class="project" data-do="rooms" aria-label="项目列表">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5h7l2 2h9v12H3z"/></svg>
         <span id="title">项目列表</span><span>⌄</span></button>
+      <button class="icon" id="topMenu" data-do="currentMenu" data-icon="more" aria-label="当前共享会话操作" aria-haspopup="menu" title="会话操作" hidden></button>
       <div class="space"><span id="subtitle">连接两端已有聊天</span></div>
       <div class="tools" id="tools" hidden>
-        <label class="mode">协商 <select id="mode" aria-label="协商模式">
+        <label class="mode" id="modeBox">协商 <select id="mode" aria-label="协商模式">
           <option value="auto">自动判断</option><option value="always">始终协商</option><option value="off">关闭协商</option>
         </select></label>
         <button class="quiet" id="pause" data-do="pause">暂停</button>
+        <button class="quiet" id="unarchive" data-do="restoreCurrent" hidden>移出归档</button>
         <button class="primary mini" data-do="newTask" id="quickTask">＋ 新任务</button>
       </div>
     </div>
@@ -51,6 +61,7 @@
       <p>配对一个 Codex 聊天和一个 Antigravity 聊天。<br>在这里查看共同记录、分配工作、核对交付。</p>
       <button class="primary" data-do="pair">＋　配对已有聊天</button>
       <button class="quiet" data-do="oldPairs">选择旧配对</button>
+      <button class="quiet" data-do="showArchived" id="seeArchived" hidden>查看已归档</button>
       <p class="hint">只在本机保存。可随时解绑，原聊天保持独立。</p>
     </div>
     <div id="workspace" hidden>

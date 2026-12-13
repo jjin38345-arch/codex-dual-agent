@@ -25,7 +25,7 @@ class TransportTest(RoomTest):
             out={r["id"]:r["result"] for r in map(json.loads,result.stdout.splitlines())}
             self.assertEqual(len(out[2]["tools"]),16)
             self.assertFalse(out[3]["isError"])
-            self.assertEqual(out[1]["serverInfo"]["version"],"4.0.0")
+            self.assertEqual(out[1]["serverInfo"]["version"],"4.1.0")
 
     def test_native_and_cli_separation(self):
         app=AppView("agy")

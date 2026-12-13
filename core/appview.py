@@ -72,7 +72,8 @@ class AppView:
         need(isinstance(a,dict),"视图参数无效")
         if op=="watch":
             # Keep calls short: inactive views are throttled by the host.
-            data={"changed":etag(lib,a["room"])!=a.get("signature")}
+            latest=etag(lib,a["room"])
+            data={"changed":latest!=a.get("signature"),"removed":latest=="removed"}
         else:
             sig=etag(lib,a["room"]) if op=="snapshot" else None
             data=panel(lib,op,a)

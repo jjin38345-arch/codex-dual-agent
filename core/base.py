@@ -159,8 +159,10 @@ def scalar(db, sql, *args):
 
 
 @contextmanager
-def database(path, *, write=True):
-    db = sqlite3.connect(path, timeout=5, isolation_level=None)
+def database(path, *, write=True, existing=False):
+    # A reader racing with explicit deletion must never recreate an empty database.
+    uri = Path(path).as_uri()+"?mode=rw" if existing else path
+    db = sqlite3.connect(uri, uri=existing, timeout=5, isolation_level=None)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA busy_timeout=5000")

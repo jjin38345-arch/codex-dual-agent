@@ -62,6 +62,12 @@ def handle(side, event, payload, lib=None):
     rid = lib.find(side,session)
     if not rid:
         return {}
+    with lib.connect(rid,False) as db:
+        # A paused pairing or a chat-only room never owns native editor events.
+        if get(db,"room")["state"]!="active":
+            return {}
+        if event in ("PreToolUse","PostToolUse") and not scalar(db,"SELECT root FROM peers WHERE side=?",side):
+            return {}
     if event in ("PreToolUse","PostToolUse"):
         paths = edits(side,payload)
         if not paths:

@@ -21,9 +21,9 @@ ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gita
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
     "core":"__init__ __main__ adapters appview base context delivery doctor files history hooks host legacy "
-           "maintenance mcp schema service store updates workflow",
+           "maintenance mcp schema service spaces store updates workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_history test_maintenance test_transport",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
@@ -46,6 +46,8 @@ plugins/shared/openai.yaml
 plugins/shared/SKILL.md
 docs/DEVELOPMENT.md
 docs/images/overview.png
+docs/images/sidebar.png
+docs/images/drawer.png
 docs/images/small.png
 docs/images/updates.png""".split()
 PRIVATE=[

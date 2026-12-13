@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from contextlib import contextmanager
 from .base import (ROOM_ID, SIDES, MODES, Problem, atomic, body, data_root, database, dumps,
                    fingerprint, get, identity, need, now, one, put, rows, scalar, schema, scrub, token)
 from .schema import INDEX, ROOM
@@ -136,10 +137,14 @@ class Library:
         need(path.resolve() == path, "不允许重定向共享目录")
         return path
 
+    @contextmanager
     def connect(self, rid, write=True):
         path = self.path(rid) / "conversation.db"
-        need(path.is_file(), "未找到该房间")
-        return database(path, write=write)
+        need(path.is_file() and path.resolve()==path and path.stat().st_nlink==1, "共享会话已移除或不可用")
+        with database(path, write=write, existing=True) as db:
+            meta=get(db,"room",{})
+            need(meta.get("id")==rid and meta.get("state")!="deleting","共享会话已移除或不可用")
+            yield db
 
     def find(self, side, session):
         need(side in SIDES, "客户端无效")
@@ -177,7 +182,8 @@ class Library:
         # Only a local, deliberate panel/CLI action can approve pairing.
         need(args.get("confirm") is True, "配对前请确认双方会话和本地归档范围")
         ids = self.preview(args)
-        name = body(args.get("name") or "共享会话", 64)
+        from .spaces import title
+        name = title(args.get("name") or "共享会话")
         mode = args.get("mode", "auto")
         need(mode in MODES, "协商模式无效")
         roots = {s: normalize_root(args.get(s + "Root")) for s in SIDES}
@@ -227,5 +233,6 @@ class Library:
         with self.connect(rid, False) as db:
             data = room_snapshot(db)
             data["events"] = rows(db, "SELECT * FROM events ORDER BY at,seq")
-        atomic(path, dumps(data))
+            need(path.resolve()==path, "导出目录发生了重定向")
+            atomic(path, dumps(data))
         return {"path": str(path), "count": len(data["events"])}
