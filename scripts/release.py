@@ -133,6 +133,8 @@ def build():
 
 
 def main():
+    import verify_host
+    need(verify_host.SLOT=="codex-dual-agent@dual-agent-local","诊断入口与市场名不符")
     subprocess.run([sys.executable,"-B","-X","utf8","-m","unittest","discover","-q"],cwd=SOURCE,check=True)
     node=shutil.which("node")
     if node:

@@ -5,7 +5,8 @@ import os
 import subprocess
 import sys
 import threading
-from assemble import SOURCE, NAME, SLOT, VERSION
+from assemble import SOURCE, NAME, MARKET, VERSION
+SLOT=NAME+"@"+MARKET
 sys.path.insert(0,str(SOURCE))
 from core.base import app_args,home,dumps,need
 
