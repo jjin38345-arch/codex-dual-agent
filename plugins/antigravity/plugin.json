@@ -1,6 +1,6 @@
 {
   "name": "codex-dual-agent",
-  "version": "4.2.2",
+  "version": "4.2.3",
   "description": "Create or pair Codex and Antigravity conversations. Share local history, split authorized work and independently verify deliverables.",
   "displayName": "Dual Agent · 双向协作",
   "logo": "assets/mark.svg",

@@ -1,5 +1,5 @@
 from .support import *
-from core.maintenance import migrate, storage_preview, busy
+from core.maintenance import migrate, storage_preview, busy, picked_folder_path, pick_folder
 from core import updates as up
 from core.base import data_root
 from core.store import emit
@@ -9,7 +9,7 @@ import io
 import zipfile
 
 
-def release(v="4.2.3", pre=False, digest="a"*64):
+def release(v="4.2.4", pre=False, digest="a"*64):
     asset=up.asset_name(v)
     return {"tag_name":"v"+v,"prerelease":pre,"assets":[{"name":asset,"size":8192,
             "digest":"sha256:"+digest,"browser_download_url":f"https://github.com/{up.REPO}/releases/download/v{v}/{asset}"}]}
@@ -18,16 +18,53 @@ def release(v="4.2.3", pre=False, digest="a"*64):
 def archive(extra=None):
     content=io.BytesIO()
     with zipfile.ZipFile(content,"w") as out:
-        for path,body in {"VERSION":"4.2.3","scripts/deploy.py":"# fixture",
-                       "plugins/codex/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.3"}),
-                       "plugins/antigravity/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.3"}),
+        for path,body in {"VERSION":"4.2.4","scripts/deploy.py":"# fixture",
+                       "plugins/codex/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.4"}),
+                       "plugins/antigravity/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.4"}),
                         **(extra or {})}.items():
-            out.writestr("codex-dual-agent-4.2.3/"+path,body)
+            out.writestr("codex-dual-agent-4.2.4/"+path,body)
     blob=content.getvalue()
-    return blob,{"size":len(blob),"sha":hashlib.sha256(blob).hexdigest(),"version":"4.2.3"}
+    return blob,{"size":len(blob),"sha":hashlib.sha256(blob).hexdigest(),"version":"4.2.4"}
 
 
 class MaintenanceTest(RoomTest):
+    def test_picker_drive_paths_only(self):
+        cases=[
+            ("D:/Projects/中文 空格/2\r\n",r"D:\Projects\中文 空格\2"),
+            (r"d:\Data/test\results",r"d:\Data\test\results"),
+            ("C:/","C:\\"),
+            ("D:/Projects/a/../b",r"D:\Projects\a\..\b"),
+            ("\r\n",""),("",""),
+            ("../relative/item","../relative/item"),
+            ("/tmp/local","/tmp/local"),
+            ("https://example.org/a/b","https://example.org/a/b"),
+            ("file:///D:/Project","file:///D:/Project"),
+        ]
+        for raw,want in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(picked_folder_path(raw),want)
+                self.assertEqual(picked_folder_path(want),want)
+
+    @unittest.skipUnless(os.name=="nt","Windows folder picker")
+    def test_picker_result_and_cancel(self):
+        with patch("core.maintenance.subprocess.run") as pick:
+            pick.return_value.returncode=0
+            pick.return_value.stdout="D:/Projects/项目 2\n"
+            self.assertEqual(pick_folder(self.base)["path"],r"D:\Projects\项目 2")
+            pick.return_value.stdout="\n"
+            self.assertEqual(panel(self.lib,"pickFolder",{})["path"],"")
+
+    @unittest.skipUnless(os.name=="nt","Windows path syntax")
+    def test_slash_variants_match_one_project_and_store_native_form(self):
+        from core.creation import directory
+        from core.native import same_path
+        folder=self.roots["agy"]/"稿件 与 图表"
+        folder.mkdir()
+        raw=folder.as_posix()
+        self.assertTrue(same_path(raw,str(folder)))
+        self.assertEqual(directory(self.lib,raw),str(folder))
+        self.assertEqual(directory(self.lib,raw+"/"),str(folder))
+
     def test_migration_keeps_original_and_reopens(self):
         first=self.lib.root
         also=Library()
@@ -77,7 +114,7 @@ class MaintenanceTest(RoomTest):
         beta=release("4.3.0-beta.1",True)
         older=release("3.9.9")
         with patch("core.updates.read_public",return_value=dumps([stable,beta,older]).encode()):
-            self.assertEqual(up.check()["candidate"]["version"],"4.2.3")
+            self.assertEqual(up.check()["candidate"]["version"],"4.2.4")
             panel(self.lib,"updatePrefs",{"channel":"beta","autoCheck":False})
             self.assertEqual(up.check()["candidate"]["version"],"4.3.0-beta.1")
             self.assertGreater(up.semver("4.2.0"),up.semver("4.2.0-rc.7"))
@@ -111,7 +148,7 @@ class MaintenanceTest(RoomTest):
         blob,meta=archive()
         release_dir=self.base/"releases"
         release_dir.mkdir()
-        name=up.asset_name("4.2.3")
+        name=up.asset_name("4.2.4")
         (release_dir/name).write_bytes(blob)
         (release_dir/(name+".sha256")).write_text(meta["sha"]+"  "+name+"\n",encoding="ascii")
         panel(self.lib,"updatePrefs",{"localDir":str(release_dir)})

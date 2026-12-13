@@ -145,6 +145,14 @@ def migrate(lib,args):
             # A failed staging copy is retained alongside the target for local recovery.
 
 
+def picked_folder_path(output):
+    """Format the Windows picker result without resolving or creating a directory."""
+    value=output.rstrip("\r\n")
+    if len(value)>=3 and value[0].isascii() and value[0].isalpha() and value[1]==":" and value[2] in "/\\":
+        return value.replace("/", "\\")
+    return value
+
+
 def pick_folder(default):
     need(os.name=="nt","请直接填写本地目录")
     # UI libraries require the main thread. Use a short-lived, windowless Python child.
@@ -162,7 +170,7 @@ finally:
     p=subprocess.run([sys.executable,"-B","-X","utf8","-c",chooser,str(default.parent)],
                      capture_output=True,encoding="utf8",timeout=180,**app_args())
     need(p.returncode==0,"当前环境不支持目录选择器，请手动输入路径")
-    return {"path":p.stdout.strip()}
+    return {"path":picked_folder_path(p.stdout)}
 
 
 def maintenance(lib,name,a):

@@ -31,7 +31,7 @@ window.dualEmbed=(()=>{
       if(d.error)job.reject(new Error(d.error.message));else job.resolve(d.result);
     }
   });
-  const init=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.2.2'},appCapabilities:{}})
+  const init=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.2.3'},appCapabilities:{}})
     .then(async info=>{
       document.documentElement.dataset.theme=info.hostContext?.theme||'';
       send({method:'ui/notifications/initialized',params:{}});

@@ -48,6 +48,19 @@ const inform=message=>{
   if($('dialog').open){$('dialogerror').textContent=message;return;}
   $('toast').textContent=message;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,4500);
 };
+// Only change separators in drive-qualified folder fields. Links and relative files are opaque.
+const folderText=value=>typeof value==='string'&&/^[A-Za-z]:[\\/]/.test(value)?value.replace(/\//g,'\\'):(value??'');
+const folderFields=new Set(['common','codexRoot','agyRoot','root','target']);
+function formatFolderField(e){
+  const input=e.target;
+  if(e.isComposing||!(input instanceof HTMLInputElement)||!folderFields.has(input.name))return;
+  const value=folderText(input.value);
+  if(value===input.value)return;
+  const {selectionStart:start,selectionEnd:end,selectionDirection:direction}=input;
+  input.value=value;
+  if(start!==null)input.setSelectionRange(start,end,direction);
+}
+for(const event of ['input','change','compositionend'])$('dialogform').addEventListener(event,formatFolderField,true);
 let releaseProjectListeners=()=>{};
 $('dialog').addEventListener('close',()=>{if(!$('dialog').open)releaseProjectListeners()});
 function dialog(title,html,ok='',action=null){
@@ -504,7 +517,7 @@ async function action(op,key){
         await refresh();
       });
     $('dialogform').elements.namedItem('handoff').value=room.handoff||'selected';
-    for(const p of room.peers)$('dialogform').elements.namedItem(p.side+'Root').value=old[p.side+'Root']||p.root;
+    for(const p of room.peers)$('dialogform').elements.namedItem(p.side+'Root').value=folderText(old[p.side+'Root']||p.root);
     return;
   }
   if(op==='refresh'&&tab==='settings')return settingsPage();
@@ -523,12 +536,12 @@ async function action(op,key){
           dialog('迁移完成','<p>已切换到 '+esc(result.data)+'</p><p class="hint">已校验 '+result.files+' 个文件，原目录保留。</p>');
         });
       });
-    if(!store)$('dialogform').elements.target.value=updateInfo.localDir;
+    if(!store)$('dialogform').elements.target.value=folderText(updateInfo.localDir);
     return;
   }
   if(op==='pick'){
     const chosen=await api('pickFolder');
-    if(chosen.path)$('dialogform').elements.target.value=chosen.path;
+    if(chosen.path)$('dialogform').elements.target.value=folderText(chosen.path);
     return;
   }
   if(op==='checkUpdate'){
@@ -589,7 +602,7 @@ async function action(op,key){
   if(op==='pickRoot'){
     const dest=$('dialogform').elements.namedItem(key);
     const picked=await api('pickFolder');
-    if(dest&&picked.path){dest.value=picked.path;dest.dispatchEvent(new Event('input',{bubbles:true}));}
+    if(dest&&picked.path){dest.value=folderText(picked.path);dest.dispatchEvent(new Event('input',{bubbles:true}));}
     return;
   }
   if(op==='dismissJob'){
@@ -950,7 +963,7 @@ const folderBox=(label,key)=>'<div class="rootbox"><label>'+esc(label)+'<span cl
 const projectOptions=(items,id='projectPaths')=>'<datalist id="'+id+'">'+Array.from(new Set(items)).map(path=>'<option value="'+esc(path)+'"></option>').join('')+'</datalist>';
 const sameFolder=(a,b)=>{const norm=s=>String(s||'').trim().replace(/\\/g,'/').replace(/\/+$/,'').toLowerCase();return !!a&&!!b&&norm(a)===norm(b)};
 const projectList=(items,side)=>'<label>'+names[side]+' 已有项目<select name="'+side+'Project"><option value="">按目录自动匹配</option>'+
-  items.map((p,i)=>'<option value="'+i+'" '+(side==='agy'&&p.folders>1?'disabled':'')+'>'+esc(p.name+' · '+p.path+(p.folders>1?'（多目录）':'')+
+  items.map((p,i)=>'<option value="'+i+'" '+(side==='agy'&&p.folders>1?'disabled':'')+'>'+esc(p.name+' · '+folderText(p.path)+(p.folders>1?'（多目录）':'')+
       (items.filter(x=>x.path===p.path).length>1?' · '+(p.hasChats?'有聊天 · ':'')+p.id.slice(-6):''))+'</option>').join('')+'</select></label>';
 const modelInput=(key,items)=>'<label>'+names[key]+' 模型<input name="'+key+'Model" list="'+key+'Models" placeholder="沿用客户端设置" autocomplete="off"></label>'+
   '<datalist id="'+key+'Models">'+items.map(value=>'<option value="'+esc(value)+'"></option>').join('')+'</datalist>';
@@ -958,7 +971,7 @@ const pill=(label,ready)=>'<span class="hoststat '+(ready?'':'pending')+'"><i></
 async function createDialog(seed=null){
   const info=await api('creationOptions');
   const catalog={codex:info.codexProjects||[],agy:info.projects};
-  const catalogPaths=side=>catalog[side].map(p=>p.path);
+  const catalogPaths=side=>catalog[side].map(p=>folderText(p.path));
   let key=requestId(),lastSubmission='',method=seed?'existing':'new',preview=null;
   const pathLists=()=>projectOptions(catalogPaths('codex'),'codexPaths')+projectOptions(catalogPaths('agy'),'agyPaths')+
     projectOptions(method==='existing'?[...catalogPaths('codex'),...catalogPaths('agy')]:catalogPaths('codex'));
@@ -1008,7 +1021,7 @@ async function createDialog(seed=null){
         handoff:only?'local':a.handoff,deliverables:only?[]:lines(a.deliverables),readonly:only?[]:lines(a.zones)};
       for(const side of Object.keys(sides)){
         const create=method==='new'||(method==='mixed'&&a.keep!==side);
-        const root=only?'':(a.sameRoot?a.common:a[side+'Root']||'').trim();
+        const root=only?'':folderText((a.sameRoot?a.common:a[side+'Root']||'').trim());
         const chosen=catalog[side][a[side+'Project']];
         config[side]={new:create,root,title:create?(a.sameName?a.name:a[side+'Name']).trim():'',
           model:create?a[side+'Model'].trim():'',id:create?'':a[side+'Id'].trim(),
@@ -1052,15 +1065,15 @@ async function createDialog(seed=null){
     });
   $('dialog').classList.add('creating');
   const form=$('dialogform'), f=k=>form.elements.namedItem(k);
-  f('common').value=info.recent.codex||'';
-  for(const side of Object.keys(sides))f(side+'Root').value=info.recent[side]||'';
+  f('common').value=folderText(info.recent.codex);
+  for(const side of Object.keys(sides))f(side+'Root').value=folderText(info.recent[side]);
   f('name').maxLength=64;f('first').maxLength=20000;
   f('first').placeholder='留空后两端待命。也可以直接写下共同目标和验收要求。';
   if(seed){
     f('name').value=seed.name||'';f('sameRoot').checked=false;
     f('chatOnly').checked=!(seed.agyRoot||seed.codexRoot);
     for(const side of Object.keys(sides)){
-      f(side+'Id').value=seed[side]||'';f(side+'Root').value=seed[side+'Root']||'';
+      f(side+'Id').value=seed[side]||'';f(side+'Root').value=folderText(seed[side+'Root']);
     }
     f('zones').value=(seed.readonly||[]).join('\n');
   }
@@ -1117,7 +1130,7 @@ async function createDialog(seed=null){
       const path=f(shared?'common':'codexRoot').value.trim();
       const active=catalog.codex[f('codexProject').value];
       const count=catalog.codex.filter(p=>sameFolder(p.path,path)).length;
-      $('desktopNote').textContent=active?'已匹配 · '+active.path:info.supportsProjects===false?'列表暂不可用，提交后仍会核对，不会跳过。':
+      $('desktopNote').textContent=active?'已匹配 · '+folderText(active.path):info.supportsProjects===false?'列表暂不可用，提交后仍会核对，不会跳过。':
         !path?'请选择项目，或在下方输入新目录。':count>1?'同目录存在多个项目，请在上方选择。':
         '目录待登记。继续后先核对项目，两端聊天暂不创建。';
       $('desktopGuide').classList.toggle('matched',!!active);
@@ -1136,7 +1149,7 @@ async function createDialog(seed=null){
   function wire(side){
     f(side+'Project').onchange=()=>{
       const project=catalog[side][f(side+'Project').value];
-      if(project)f(f('sameRoot').checked?'common':side+'Root').value=project.path;
+      if(project)f(f('sameRoot').checked?'common':side+'Root').value=folderText(project.path);
       invalidate();renderForm();
     };
   }
@@ -1290,11 +1303,11 @@ async function editCreation(key){
       const result=await api('creationContinue',{key,side,...a,suggested:projects.projects.some(p=>sameFolder(p.path,a.root)),project:picked&&sameFolder(picked.path,a.root)?picked.id:'',confirm:true,mkdir:!!a.mkdir});
       await showCreation(key,result);
     });
-  if(!locked)$('dialogform').elements.namedItem('root').value=entry.root;
+  if(!locked)$('dialogform').elements.namedItem('root').value=folderText(entry.root);
   const selectProject=$('dialogform').elements.namedItem('codexProject');
   if(selectProject)selectProject.onchange=()=>{
     const chosen=projects.projects[selectProject.value];
-    if(chosen)$('dialogform').elements.namedItem('root').value=chosen.path;
+    if(chosen)$('dialogform').elements.namedItem('root').value=folderText(chosen.path);
   };
 }
 
