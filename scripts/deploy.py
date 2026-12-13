@@ -202,12 +202,13 @@ class Install:
         need(isinstance(cfg,dict),"配置文件不是 JSON 对象")
 
     def register(self):
+        expected=load(self.market/"plugins"/NAME/".codex-plugin/plugin.json")["version"]
         add=self.cplugin("marketplace","add",str(self.market))
         need(add.get("marketplaceName")==MARKET,"Codex 本地市场名称不符")
         data=self.cplugin("add",SLOT)
-        need(data.get("version")==VERSION,"Codex 安装版本不符")
+        need(data.get("version")==expected,"Codex 安装版本不符")
         installed=self.cplugin("list","--marketplace",MARKET)
-        need(any(v["pluginId"]==SLOT and v["enabled"] and v["version"]==VERSION
+        need(any(v["pluginId"]==SLOT and v["enabled"] and v["version"]==expected
                  for v in installed.get("installed",[])), "Codex 没有启用目标版本")
         return data
 
@@ -293,10 +294,10 @@ class Install:
                 snapshot_tree(path,retained,root,backup)
             overlay(backup/name if previous[name] else None,path,root,
                     retained if retained.is_dir() else None,backup)
-        if previous["location"]:
+        # Storage selection belongs to the user's latest migration. Do not
+        # rewind this pointer, even across a full uninstall and reinstall.
+        if not self.local.exists() and previous["location"]:
             write_json(self.local,previous["location"])
-        elif self.local.is_file():
-            self.local.rename(backup/("location-"+uuid.uuid4().hex[:6]+".json"))
         if (backup/"installed-before.json").is_file():
             write_json(self.record,load(backup/"installed-before.json"))
         elif self.record.is_file():
