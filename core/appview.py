@@ -1,0 +1,90 @@
+"""Native MCP Apps surface. UI operations are not registered on plain CLI connections."""
+from __future__ import annotations
+import base64
+import json
+from pathlib import Path
+import secrets
+import threading
+import time
+
+from . import __version__
+from .base import Problem, dumps, need, now, token
+from .service import panel
+from .host import UI, etag, pulse
+
+URI="ui://dual-agent/center-v4.html"
+MIME="text/html;profile=mcp-app"
+
+
+def html():
+    data=(UI/"index.html").read_text("utf8")
+    js=(UI/"embed.js").read_text("utf8") + "\n" + (UI/"panel.js").read_text("utf8")
+    css=(UI/"style.css").read_text("utf8")
+    svg=base64.b64encode((UI/"mark.svg").read_bytes()).decode("ascii")
+    return (data.replace('"/mark.svg"','"data:image/svg+xml;base64,'+svg+'"')
+            .replace('<link rel="stylesheet" href="/style.css">','<style>'+css+'</style>')
+            .replace('<script src="/preload.js" defer></script><script src="/panel.js" defer></script>',"")
+            .replace('</body>',"<script>"+js.replace("</script>",r"<\/script>")+"</script></body>"))
+
+
+class AppView:
+    def __init__(self,side):
+        self.side=side
+        self.enabled=False
+        self.global_view=False
+        self.grants={}
+        self.lock=threading.Lock()
+
+    def negotiate(self,params):
+        caps=params.get("capabilities") or {}
+        exts=caps.get("extensions") or {}
+        self.global_view=self.side=="agy" and "com.google.antigravity/ui" in exts
+        self.enabled=self.global_view or "io.modelcontextprotocol/ui" in exts
+        self.grants.clear()
+
+    def tools(self):
+        if not self.enabled:
+            return []
+        meta={"ui":{"resourceUri":URI,"visibility":["model","app"]}}
+        if self.side=="agy":
+            meta["com.google.antigravity/ui"]={"entrypoints":[{"type":"global","title":"协作中心"},
+                {"type":"aux_pane","title":"共同会话"}]}
+        return [{"name":"room_center","title":"协作中心",
+                 "description":"打开已配对项目的协作中心。仅在请求查看面板时调用。",
+                 "_meta":meta,"inputSchema":{"type":"object","properties":{},"additionalProperties":False}},
+                {"name":"room_ui","title":"协作中心交互","description":"Only for the native interactive view.",
+                 "_meta":{"ui":{"visibility":["app"]}},
+                 "inputSchema":{"type":"object","required":["key","action","args"],"properties":{
+                     "key":{"type":"string"},"action":{"type":"string"},"args":{"type":"object"}}}}]
+
+    def handle(self,lib,name,args):
+        need(self.enabled,"当前宿主未协商 UI 能力")
+        if name=="room_center":
+            key=token(24)
+            with self.lock:
+                self.grants={k:v for k,v in self.grants.items() if v>now()}
+                self.grants[key]=now()+12*3600
+            # MCP _meta is delivered only to the view, never text or model-visible structuredContent.
+            return {"content":[{"type":"text","text":"协作中心已就绪。"}],"_meta":{"viewKey":key}}
+        need(name=="room_ui" and self.grants.get(args.get("key"),0)>now(),"视图已过期，请重新打开协作中心")
+        a=args["args"]
+        op=args["action"]
+        need(isinstance(a,dict),"视图参数无效")
+        if op=="watch":
+            # Keep calls short: inactive views are throttled by the host.
+            data={"changed":etag(lib,a["room"])!=a.get("signature")}
+        else:
+            sig=etag(lib,a["room"]) if op=="snapshot" else None
+            data=panel(lib,op,a)
+            if op=="snapshot":
+                data.update(signature=sig,relay=pulse(lib),issues={})
+        return {"content":[{"type":"text","text":"本机视图已更新。"}],"_meta":{"panel":data}}
+
+    def resource(self,request):
+        need(self.enabled,"宿主不支持交互视图")
+        item={"name":"Dual Agent","uri":URI,"title":"协作中心","mimeType":MIME}
+        if request["method"]=="resources/list":
+            return {"resources":[item]}
+        need(request.get("params",{}).get("uri")==URI,"未找到界面资源")
+        return {"contents":[{"uri":URI,"mimeType":MIME,"text":html(),
+                             "_meta":{"ui":{"prefersBorder":False,"csp":{"connectDomains":[],"resourceDomains":[]}}}}]}

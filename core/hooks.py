@@ -1,0 +1,133 @@
+"""Host-specific lifecycle translation. An unbound session returns {}."""
+from __future__ import annotations
+import json
+import re
+import sys
+import uuid
+
+from .adapters import model_profile
+from .base import Problem, data_root, dumps, get, need, now, one, put, scalar
+from .context import checkpoint, hint
+from .files import guard_after, guard_write
+from .history import _MARKER, sync
+from .store import Library
+
+EDITORS = {"edit_file","write_file","write_to_file","replace_file_content","multi_replace_file_content",
+           "apply_patch","edit","write"}
+
+
+def edits(side, payload):
+    if side=="agy":
+        tool = payload.get("toolCall") or {}
+        name, args = tool.get("name",""), tool.get("args",{})
+    else:
+        name, args = payload.get("tool_name",""), payload.get("tool_input",{})
+    name = name.lower().split(".")[-1]
+    if name not in EDITORS:
+        return []
+    if isinstance(args,str) and args.lstrip().startswith("{"):
+        try:
+            args=json.loads(args)
+        except ValueError:
+            pass
+    if name=="apply_patch":
+        patch = args if isinstance(args,str) else args.get("patch") or args.get("input") or args.get("patch_text") or ""
+        return re.findall(r"(?m)^\*\*\* (?:Update File|Add File|Delete File|Move to): ([^\r\n]+)",patch)
+    if not isinstance(args,dict) or args.get("ArtifactMetadata"):
+        return []
+    return [args[k] for k in ("Path","TargetFile","path","file_path") if isinstance(args.get(k),str)]
+
+
+def deny(side, reason):
+    if side=="agy":
+        return {"decision":"deny","reason":reason}
+    return {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny",
+                                  "permissionDecisionReason":reason}}
+
+
+def handle(side, event, payload, lib=None):
+    if payload.get("agent_id") or payload.get("agent_type"):
+        return {}
+    session = payload.get("conversationId" if side=="agy" else "session_id")
+    if not session or (side=="agy" and (payload.get("rootConversationId") or session) != session):
+        return {}
+    try:
+        session = str(uuid.UUID(str(session)))
+    except ValueError:
+        return {}
+    if lib is None:
+        if not (data_root()/"registry.db").is_file():
+            return {}
+        lib=Library()
+    rid = lib.find(side,session)
+    if not rid:
+        return {}
+    if event in ("PreToolUse","PostToolUse"):
+        paths = edits(side,payload)
+        if not paths:
+            return {}
+        try:
+            with lib.connect(rid,write=event=="PostToolUse") as db:
+                if event=="PreToolUse":
+                    guard_write(db,side,paths,payload.get("cwd"))
+                else:
+                    guard_after(db,side,paths,payload.get("cwd"))
+        except (Problem,OSError) as exc:
+            if event=="PreToolUse":
+                return deny(side,str(exc) if isinstance(exc,Problem) else "无法验证文件所有权")
+        return {}
+    if event in ("Stop","Interrupt","PreCompact","PostCompact","SessionEnd"):
+        if event not in ("SessionEnd","Interrupt"):
+            sync(lib,rid,side,native=False,from_hook=True)
+        if event in ("Interrupt","PreCompact","PostCompact"):
+            with lib.connect(rid) as db:
+                put(db,"recover:"+side,True)
+                db.execute("UPDATE peers SET delivered='' WHERE side=?",(side,))
+        checkpoint(lib,rid)
+        return {}
+    if event not in ("SessionStart","PreInvocation","UserPromptSubmit"):
+        return {}
+    message = payload.get("lastUserInput" if side=="agy" else "prompt") or ""
+    marker = _MARKER.search(message)
+    notice = marker[1] if marker else ""
+    model = str(payload.get("modelName") or payload.get("model") or "")[:140]
+    reset = event=="SessionStart"
+    with lib.connect(rid) as db:
+        if get(db,"room")["state"] != "active":
+            return {}
+        peer = one(db,"SELECT * FROM peers WHERE side=?",side)
+        changed = bool(model and model != peer["model"])
+        if side=="agy":
+            inv = payload.get("invocationNum")
+            steps = payload.get("initialNumSteps")
+            if isinstance(steps,int):
+                reset |= steps < get(db,"lastSteps",0)
+                put(db,"lastSteps",steps)
+            if isinstance(inv,int):
+                put(db,"invocation",inv)
+        if model and (changed or reset or now()-peer["hook_seen"]>300):
+            caps = model_profile(side,model,payload.get("effort"),base=json.loads(peer["profile"]))
+            db.execute("UPDATE peers SET model=?,profile=? WHERE side=?",(model,dumps(caps),side))
+        if notice and scalar(db,"SELECT reason FROM outbox WHERE id=? AND target=?",notice,side) == "smoke":
+            from .history import accept
+            accept(db,side,notice)
+            db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
+            return {}
+        db.execute("UPDATE peers SET hook_seen=?,last_seen=? WHERE side=?",(now(),now(),side))
+        info = hint(db,side,reset=reset,notice=notice,model_changed=changed)
+    if not info:
+        return {}
+    if side=="agy":
+        return {"injectSteps":[{"systemMessage":{"systemMessage":info}}]}
+    return {"hookSpecificOutput":{"hookEventName":event,"additionalContext":info}}
+
+
+def run(side,event):
+    try:
+        payload=json.load(sys.stdin)
+        out=handle(side,event,payload)
+    except Exception as error:
+        # Never log host payloads or private paths.
+        print("Dual Agent hook: " + type(error).__name__,file=sys.stderr)
+        out={}
+    print(dumps(out),flush=True)

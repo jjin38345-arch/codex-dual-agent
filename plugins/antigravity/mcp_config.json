@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "bridge": {
+      "command": "python",
+      "args": [
+        "-B",
+        "-X",
+        "utf8",
+        "entry.py",
+        "mcp",
+        "agy"
+      ]
+    }
+  }
+}

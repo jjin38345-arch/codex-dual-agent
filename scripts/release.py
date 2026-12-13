@@ -1,0 +1,148 @@
+"""Reproducible Windows/source bundles. No network calls and no automatic publication."""
+from __future__ import annotations
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from assemble import SOURCE,VERSION,assemble
+sys.path.insert(0,str(SOURCE))
+from core import __version__
+from core.base import Problem,need
+from core.updates import asset_name,extract_release
+
+ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gitattributes install.ps1 "
+            "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
+COMPONENTS={
+    "core":"__init__ __main__ adapters appview base context delivery doctor files history hooks host legacy "
+           "maintenance mcp schema service store updates workflow",
+    "scripts":"assemble check_pair deploy release verify_host",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport",
+}
+OTHERS="""scripts/publish.ps1
+ui/embed.js
+ui/index.html
+ui/mark.svg
+ui/panel.js
+ui/style.css
+plugins/marketplace.json
+plugins/antigravity/plugin.json
+plugins/antigravity/mcp_config.json
+plugins/antigravity/hooks.json
+plugins/antigravity/rules/AGENTS.md
+plugins/antigravity/sidecars/room/sidecar.json
+plugins/codex/hooks/hooks.json
+plugins/codex/mcp.json
+plugins/codex/plugin.json
+plugins/shared/codex_bridge.py
+plugins/shared/entry.py
+plugins/shared/openai.yaml
+plugins/shared/SKILL.md
+docs/DEVELOPMENT.md
+docs/images/overview.png
+docs/images/small.png
+docs/images/updates.png""".split()
+PRIVATE=[
+    r"(?i)(?:[A-Z]:[/\\]+(?:users|codex|antigravity|agent|共享会话)[/\\]|/Users/[\w.-]+/)",
+    r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    r"(?i)\b(?:sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9_]{20,}|github_pat_[a-z0-9_]{15,}|cda4_[a-f0-9]{28,})\b",
+    r"(?i)-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----",
+    r"(?i)\b[\w.+-]+@(?:gmail\.com|qq\.com|outlook\.com|foxmail\.com)\b",
+]
+
+
+def whitelist():
+    names=set(ROOT_FILES+OTHERS)
+    for dirname,files in COMPONENTS.items():
+        names.update(dirname+"/"+f+".py" for f in files.split())
+    return sorted(names)
+
+
+def source_files():
+    for name in whitelist():
+        p=SOURCE/name
+        need(p.is_file() and p.resolve()==p and not p.is_symlink(),"未找到普通源文件 "+name)
+        yield p
+
+
+def scan():
+    need(__version__==VERSION,"运行时与版本文件不符")
+    for component in ("codex","antigravity"):
+        data=json.loads((SOURCE/"plugins"/component/"plugin.json").read_text("utf8"))
+        need(data["version"]==VERSION and data["name"]=="codex-dual-agent","清单版本不一致")
+    need("version:'"+VERSION+"'" in (SOURCE/"ui/embed.js").read_text("utf8"),"界面版本不一致")
+    for p in source_files():
+        if p.suffix==".png":
+            need(p.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"),"示意图不是 PNG")
+            continue
+        text=p.read_text("utf-8-sig")
+        if p.suffix==".json":
+            json.loads(text)
+        if p.suffix==".py":
+            ast.parse(text,filename=str(p))
+        for pattern in PRIVATE:
+            need(not re.search(pattern,text),"发布检查未通过，含私有标识 "+p.name)
+    if (SOURCE/".git").exists():
+        tracked=subprocess.check_output(["git","ls-files","-z"],cwd=SOURCE).decode().split("\0")
+        need(not set(tracked).difference(whitelist()+[""]),"Git 中存在不属于发布清单的文件")
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def build():
+    scan()
+    target=SOURCE/"dist"
+    target.mkdir(exist_ok=True)
+    need(target.resolve()==target,"发布目录不能重定向")
+    windows=target/asset_name(VERSION)
+    source=target/("codex-dual-agent-"+VERSION+"-source.zip")
+    with zipfile.ZipFile(source,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+        for p in source_files():
+            name=p.relative_to(SOURCE).as_posix()
+            info=zipfile.ZipInfo("codex-dual-agent-"+VERSION+"/"+name,(2026,1,1,0,0,0))
+            info.compress_type=zipfile.ZIP_DEFLATED
+            raw=p.read_bytes()
+            if p.suffix!=".png":
+                raw=raw.replace(b"\r\n",b"\n")
+                if p.suffix in (".cmd",".ps1"):
+                    raw=raw.replace(b"\n",b"\r\n")
+            z.writestr(info,raw,compresslevel=9)
+    # The Windows archive includes the prebuilt panel without the development test suite.
+    with zipfile.ZipFile(source) as z,zipfile.ZipFile(windows,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as release:
+        for item in z.infolist():
+            rel=item.filename.split("/",1)[1]
+            if rel.startswith("tests/") or rel in (".gitignore",".gitattributes","scripts/release.py","scripts/publish.ps1","docs/DEVELOPMENT.md"):
+                continue
+            release.writestr(item,z.read(item),compresslevel=9)
+    for path in (windows,source):
+        sha=digest(path)
+        path.with_suffix(".zip.sha256").write_text(sha+"  "+path.name+"\n",encoding="ascii")
+        print(sha,path.name)
+    with tempfile.TemporaryDirectory() as folder:
+        temp=Path(folder).resolve()
+        extract_release(windows.read_bytes(),dict(version=VERSION,size=windows.stat().st_size,sha=digest(windows)),temp/"verify")
+    return windows
+
+
+def main():
+    subprocess.run([sys.executable,"-B","-X","utf8","-m","unittest","discover","-q"],cwd=SOURCE,check=True)
+    node=shutil.which("node")
+    if node:
+        for script in ("panel.js","embed.js"):
+            subprocess.run([node,"--check",str(SOURCE/"ui"/script)],check=True)
+    with tempfile.TemporaryDirectory() as folder:
+        agy,market=assemble(Path(folder)/"staged",sys.executable)
+        subprocess.run(["agy","plugin","validate",str(agy),"--strict","--json"],check=True)
+    build()
+
+
+if __name__=="__main__":
+    main()

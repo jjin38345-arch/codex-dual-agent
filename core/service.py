@@ -1,0 +1,304 @@
+"""Authorization and transactional actions used by MCP, CLI, and the local panel."""
+from __future__ import annotations
+import json
+from pathlib import Path
+import re
+import secrets
+
+from . import __version__
+from .base import (PANEL, SIDES, Problem, body, dumps, fingerprint, get, need, now, one, opposite,
+                   put, rows, scalar, token)
+from .context import briefing, checkpoint
+from .delivery import enqueue, valid
+from .files import claim, checked, digest, roots
+from .history import evidence_info, sync
+from .store import emit, room_snapshot, search
+from .workflow import control, detail, task_action, COMPLEX
+
+
+def send(db, actor, a):
+    target = a.get("to") or ("both" if actor == PANEL else opposite(actor))
+    need(target in (*SIDES,"both"), "消息接收方无效")
+    targets = SIDES if target == "both" else [target]
+    need(actor == PANEL or (target != actor and target != "both"), "不能对自己发起通知")
+    text = body(a.get("text"))
+    tid = a.get("task") or ""
+    mode = get(db,"room")["mode"]
+    if (actor==PANEL and not tid and a.get("reason","request")=="request" and
+        (mode=="always" or (mode=="auto" and (COMPLEX.search(text) or len(text)>1800)))):
+        lead=target if target in SIDES else get(db,"room")["lead"]
+        return task_action(db,actor,{"action":"create","text":text,"complex":True,
+                                    "lead":lead,"owner":opposite(lead)})
+    rev = 0
+    if tid:
+        task = detail(db,tid)
+        rev = task["rev"]
+        need(actor == PANEL or a.get("rev") == rev, "任务版本已更新")
+    reason = a.get("reason") or ("request" if actor == PANEL else "update")
+    need(reason in ("request","update","question","reply","review","blocked"), "消息类型无效")
+    wake = reason != "update"
+    depth, parent = 0,""
+    if actor != PANEL and wake:
+        parent = get(db,"parent:"+actor,"")
+        prev = one(db,"SELECT * FROM outbox WHERE id=? AND target=?",parent,actor)
+        if prev and valid(db, prev):
+            depth = prev["depth"] + 1
+            if depth > 2:
+                wake = False
+        if reason == "reply" and (not prev or prev["reason"] == "reply"):
+            wake = False
+    seq = emit(db,actor,reason,text,task=tid,detail={"target":target,"notify":wake})
+    notices = [enqueue(db,s,seq,reason,task=tid,rev=rev,parent=parent,depth=depth) for s in targets] if wake else []
+    return {"seq":seq,"notices":notices,"state":"waiting" if wake else "synced"}
+
+
+def profile(db, side, a):
+    peer = one(db,"SELECT model,profile FROM peers WHERE side=?",side)
+    info = json.loads(peer["profile"])
+    for field in ("web","vision","network"):
+        if type(a.get(field)) is bool:
+            info[field] = a[field]
+    for field in ("effort","write","model"):
+        if a.get(field):
+            info[field] = body(a[field],120)
+    if a.get("window"):
+        info["window"] = max(1,int(a["window"]))
+    if a.get("skills") is not None:
+        need(isinstance(a["skills"],list), "技能字段须为列表")
+        info["skills"] = [body(x,100) for x in a["skills"][:150]]
+    info["reported"] = now()
+    db.execute("UPDATE peers SET profile=?,model=? WHERE side=?", (dumps(info),info.get("model",""),side))
+    return info
+
+
+def route(db, folder, actor, name, a):
+    if name == "room_context":
+        return briefing(db, actor, a)
+    if name == "room_search":
+        if a.get("evidence"):
+            return evidence_info(db, a["evidence"])
+        return {"events":search(db,a)}
+    if name == "room_send":
+        return send(db,actor,a)
+    if name in ("room_task","room_report"):
+        if name == "room_report":
+            need(a.get("action") in ("opinion","propose","start","progress","block","submit","rework","accept"),
+                 "请选择报告方式")
+        return task_action(db,actor,a)
+    if name == "room_claim":
+        if a.get("action")=="inspect":
+            rel = a.get("path")
+            root = roots(db)[actor]
+            p = checked(root,rel,get(db,"room")["readonly"])
+            return {"path":rel,"hash":digest(p),"entry":one(db,"SELECT * FROM files WHERE path=?",rel)}
+        return claim(db,folder,actor,a)
+    if name == "room_control":
+        if a.get("action") == "profile":
+            return profile(db,actor,a)
+        if a.get("action") == "status":
+            snap = room_snapshot(db)
+            if actor != PANEL:
+                snap.pop("outbox")
+                snap["opinions"] = [o for o in snap["opinions"] if o["side"]==actor or
+                                    detail(db,o["task"])["stage"] != "consult"]
+                for p in snap["peers"]:
+                    p.pop("session")
+            return snap
+        return control(db,actor,a)
+    if name == "redeliver" and actor == PANEL:
+        row = one(db,"SELECT * FROM outbox WHERE id=?", a.get("notice"))
+        need(row and valid(db,row) and row["state"] in ("uncertain","queued","waiting")
+             and a.get("confirm") is True and row["reason"]!="smoke", "需要确认旧消息尚未执行")
+        db.execute("UPDATE outbox SET state='waiting',updated=?,after=0,detail='用户要求再次投递' WHERE id=?",
+                   (now(),row["id"]))
+        return {"notice":row["id"]}
+    raise Problem("不支持的操作")
+
+
+def operate(lib,rid,actor,name,a):
+    if name=="room_claim" and a.get("action","claim") in ("claim","renew") and actor in SIDES:
+        # Serialize the evidence check across rooms that reference the same project.
+        from .host import owner
+        from .base import home
+        from .files import relative
+        rel=relative(a.get("path"))
+        with owner(home()/"file-ownership.lock"):
+            with lib.connect(rid,False) as db:
+                expected=one(db,"SELECT ref FROM peers WHERE side=?",actor)
+                need(a.get("ref")==expected["ref"],"未配对的客户端")
+                candidate={Path(base)/rel for base in roots(db).values() if base}
+            for item in lib.list():
+                if item["id"]==rid:
+                    continue
+                with lib.connect(item["id"],False) as db:
+                    leases=rows(db,"SELECT path FROM files WHERE state='claimed' AND expires>?",now())
+                    if leases:
+                        paths={Path(base)/entry["path"] for base in roots(db).values() if base for entry in leases}
+                        need(not candidate.intersection(paths),"另一共享会话正在编辑此文件")
+            return execute_op(lib,rid,actor,name,a)
+    return execute_op(lib,rid,actor,name,a)
+
+
+def execute_op(lib, rid, actor, name, a):
+    need(actor in (*SIDES,PANEL), "未知来源")
+    is_panel = actor == PANEL
+    if name in ("room_context","room_task","room_report","room_send"):
+        for side in SIDES:
+            sync(lib,rid,side,native=False)
+    result = None
+    with lib.connect(rid) as db:
+        meta = get(db,"room")
+        if not is_panel:
+            peer = one(db,"SELECT * FROM peers WHERE side=?",actor)
+            if name == "room_context" and a.get("notice"):
+                notice = one(db,"SELECT * FROM outbox WHERE id=? AND target=?",a["notice"],actor)
+                need(notice and notice["state"] in ("sending","queued","received","uncertain") and valid(db,notice),
+                     "通知已提取、过期或不属于这个客户端")
+            else:
+                need(secrets.compare_digest(str(a.get("ref","")).encode(), peer["ref"].encode()),
+                     "请在已配对的原会话使用当前插件提示中的 ref")
+            db.execute("UPDATE peers SET last_seen=? WHERE side=?",(now(),actor))
+        readonly = name=="room_search" or (name=="room_control" and a.get("action")=="status")
+        recovery = is_panel and name=="room_control" and a.get("action") in ("resume","unbind")
+        need(meta["state"]=="active" or (readonly and is_panel)
+             or (recovery and meta["state"]=="paused"), "会话已暂停或解绑")
+        mutation = not readonly and name!="room_context"
+        if mutation:
+            need(a.get("epoch")==meta["epoch"], "配对版本已变化，刷新后继续")
+        request = a.get("requestId")
+        key = None
+        if mutation and request:
+            key = actor + "/" + body(request,120)
+            sig = fingerprint(name + json.dumps({k:v for k,v in a.items() if k!="ref"},sort_keys=True))
+            cached = one(db,"SELECT * FROM requests WHERE id=?",key)
+            if cached:
+                need(sig == cached["digest"],"同一请求编号不能改变内容")
+                return json.loads(cached["value"])
+        result = route(db,lib.path(rid),actor,name,a)
+        if key:
+            db.execute("INSERT INTO requests VALUES(?,?,?)",(key,sig,dumps(result)))
+    if name == "room_control" and a.get("action") == "unbind":
+        lib.retire(rid)
+    if mutation or name=="room_context":
+        checkpoint(lib,rid)
+    return result
+
+
+def dispatch(lib, side, name, a, *, host_session=None):
+    need(side in SIDES and isinstance(a,dict), "请求无效")
+    if name=="room_pair":
+        action = a.get("action","status")
+        if action == "panel":
+            from .host import open_panel
+            return open_panel(lib)
+        if action == "code":
+            return lib.offer(side, host_session or a.get("session"))
+        if action == "status" and not a.get("ref"):
+            return {"version":__version__,"paired":bool(host_session and lib.find(side,host_session)),
+                    "hint":"在本机面板确认两个已有聊天。聊天内的旧文本不能批准配对。"}
+        need(action=="status", "请在本机面板配对")
+        name="room_control"
+    if name.startswith("codex_"):
+        from .legacy import call
+        return call(lib,side,name,a,host_session=host_session)
+    rid = a.get("room")
+    if name=="room_context" and not rid and a.get("notice"):
+        need(re.fullmatch("[a-f0-9]{24}", str(a.get("notice"))), "通知编号格式错误")
+        for item in lib.list():
+            with lib.connect(item["id"], False) as db:
+                if scalar(db,"SELECT 1 FROM outbox WHERE id=? AND target=?",a["notice"],side):
+                    rid = item["id"]
+                    break
+    if host_session:
+        need(lib.find(side,host_session)==rid,"仅允许操作当前已配对聊天")
+    return operate(lib, rid, side, name, a)
+
+
+def old_pairs(lib):
+    from .base import agy_home, read_json, identity
+    legacy=read_json(agy_home()/"plugin_data/codex-dual-agent/state.json",{})
+    pairs=[]
+    for cid,rec in legacy.get("sessions",{}).items():
+        if not rec.get("active"):
+            continue
+        try:
+            agy=identity(cid,"agy")
+            codex=identity(rec.get("thread_id"),"codex")
+        except Problem:
+            continue
+        bound=lib.find("agy",agy)
+        pairs.append({"agy":agy,"codex":codex,"agyRoot":rec.get("primary_dir") or "",
+                      "codexRoot":rec.get("mirror_dir") or "","readonly":rec.get("readonly_zones") or [],
+                      "bound":bound if bound and bound==lib.find("codex",codex) else None})
+    return {"pairs":pairs}
+
+
+def configure_roots(lib,rid,a):
+    from .store import normalize_root
+    from .delivery import invalidate
+    need(a.get("confirm") is True,"请核对项目目录")
+    allowed={s:normalize_root(a.get(s+"Root")) for s in SIDES}
+    zones=a.get("readonly",[])
+    need(isinstance(zones,list) and all(isinstance(x,str) and x.strip() for x in zones),"只读区域无效")
+    for p in allowed.values():
+        if p:
+            need(not (lib.root.is_relative_to(p) or Path(p).is_relative_to(lib.root)),"项目目录与共享数据须分开")
+    with lib.connect(rid) as db:
+        meta=get(db,"room")
+        need(meta["state"]=="active" and meta["epoch"]==a.get("epoch"),"需要刷新活动会话")
+        need(not scalar(db,"SELECT 1 FROM tasks WHERE stage NOT IN ('accepted','cancelled') LIMIT 1"),
+             "请先完成或取消现有任务")
+        need(not scalar(db,"SELECT 1 FROM outbox WHERE state IN ('waiting','sending','queued','uncertain') LIMIT 1"),
+             "还有投递中的消息，请先核对")
+        invalidate(db)
+        meta["epoch"]+=1
+        meta["readonly"]=zones
+        for side in SIDES:
+            db.execute("UPDATE peers SET root=?,ref=?,delivered='',hook_seq=0 WHERE side=?",
+                       (allowed[side],"cda4_"+token(18),side))
+        put(db,"room",meta)
+        put(db,"test_pair",False)
+        emit(db,PANEL,"control","用户已确认工作目录与只读区域，旧文件授权已失效。")
+    return meta
+
+
+def panel(lib, name, a):
+    rid = a.get("room")
+    if name=="legacyPairs":
+        return old_pairs(lib)
+    if name=="configureRoots":
+        return configure_roots(lib,rid,a)
+    if name in ("storage","storagePreview","storageApply","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):
+        from .maintenance import maintenance
+        return maintenance(lib,name,a)
+    if name=="list":
+        return {"version":__version__,"rooms":lib.list(True),"data":str(lib.root)}
+    if name=="offer":
+        return lib.offer(a["side"],a["session"])
+    if name=="preview":
+        return lib.preview(a)
+    if name=="pair":
+        return lib.pair(a)
+    if name=="export":
+        return lib.export(rid)
+    if name=="snapshot":
+        with lib.connect(rid,False) as db:
+            snap = room_snapshot(db)
+            snap["events"] = list(reversed(search(db,{"limit":60, "timeline":True,"length":1400})))
+            snap["activity"] = rows(db, "SELECT strftime('%Y-%m-%d',at,'unixepoch','localtime') day,"
+                "cast(strftime('%H',at,'unixepoch','localtime') as integer) hour,source,count(*) n "
+                "FROM events WHERE current=1 AND at>? AND kind NOT IN ('delivery','receipt','pair') "
+                "GROUP BY day,hour,source ORDER BY day,hour", now()-14*86400)
+            snap["stats"] = rows(db, "SELECT stage,count(*) n FROM tasks GROUP BY stage")
+            snap["latest"] = rows(db, "SELECT seq,at,source,kind,task,substr(text,1,120) text FROM events "
+                "WHERE current=1 AND kind NOT IN ('receipt','delivery','pair') ORDER BY at DESC,seq DESC LIMIT 6")
+            return snap
+    if name=="sync":
+        return {s: sync(lib,rid,s,force=True) for s in SIDES}
+    if name=="doctor":
+        from .doctor import doctor
+        return doctor(lib)
+    need(name in ("room_send","room_task","room_report","room_control","room_search","redeliver"),
+         "面板请求无效")
+    need(not (name=="room_control" and a.get("action")=="profile"), "请由客户端上报能力")
+    return operate(lib,rid,PANEL,name,a)

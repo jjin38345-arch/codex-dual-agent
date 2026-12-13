@@ -1,0 +1,228 @@
+"""Project-relative write leases and version-checked mirror publishing."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import shutil
+import time
+import unicodedata
+
+from .base import SIDES, PANEL, Problem, atomic, body, dumps, get, need, now, one, opposite, rows, scalar, token
+from .store import emit
+from .workflow import detail, require_rev
+
+LEASE = 1800
+PROTECTED = {".git", ".codex", ".gemini", ".agents", ".ssh", ".aws", ".env", ".cc-switch",
+             ".dual-drafts", "node_modules", ".venv", "_backups"}
+OFFICE = {".doc", ".docx", ".docm", ".xlsx", ".xls", ".ppt", ".pptx", ".xlsm", ".pptm", ".odt"}
+
+
+def digest(p):
+    if not p.exists():
+        return "-"
+    need(p.is_file(), "该路径不是普通文件")
+    h = hashlib.sha256()
+    with p.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 512), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def relative(value):
+    need(isinstance(value,str) and 0 < len(value) < 1024 and not value.startswith(("/", "\\")),
+         "请使用项目相对文件名")
+    value = unicodedata.normalize("NFC", value).replace("\\", "/")
+    parts = value.split("/")
+    need(all(x and x not in (".","..") and not x.endswith((" ", ".")) and not x.startswith(("~$",".~lock."))
+             and x.casefold() not in PROTECTED and not x.casefold().startswith(".env.")
+             and not (os.path.isreserved(x) if hasattr(os.path,"isreserved") else PureWindowsPath(x).is_reserved())
+             and not any(c in x for c in ':*?"<>|\0') for x in parts),
+         "文件名或路径不可用于协作")
+    return "/".join(parts)
+
+
+def checked(root, rel, zones=()):
+    need(root, "此侧尚未选择工作目录")
+    base = Path(root)
+    path = base / relative(rel)
+    need(base.is_dir() and path.resolve() == path.absolute() and path.resolve().is_relative_to(base),
+         "禁止跨目录、符号链接或目录联接")
+    if path.is_file():
+        need(path.stat().st_nlink == 1, "不支持硬链接文件")
+    for zone in zones:
+        z = Path(zone)
+        z = z if z.is_absolute() else base / z
+        need(not path.is_relative_to(z.resolve()), "文件在只读区域内")
+    return path
+
+
+def locks(p):
+    if p.suffix.lower() not in OFFICE or not p.parent.is_dir():
+        return
+    # Office filenames may replace the first two characters with ~$.
+    patterns = {"~$" + p.name, "~$" + p.name[2:], ".~lock." + p.name + "#"}
+    need(not any((p.parent / n).exists() for n in patterns), "检测到 Office 编辑锁，请先关闭原文件")
+
+
+def roots(db):
+    return {r["side"]: r["root"] for r in rows(db, "SELECT side,root FROM peers")}
+
+
+def artifacts(base, source, sha):
+    if sha == "-":
+        return
+    folder = base / "artifacts" / "blobs" / sha[:2]
+    path = folder / sha
+    need(path.resolve() == path, "版本存档目录被重定向")
+    if not path.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / ("." + token(6))
+        try:
+            shutil.copyfile(source, tmp)
+            need(digest(tmp) == sha, "复制期间来源发生变化")
+            os.replace(tmp,path)
+        finally:
+            tmp.unlink(missing_ok=True)
+    need(digest(path) == sha, "存档校验失败")
+
+
+def publish(source, target, expected, sha):
+    need(sha != "-" and digest(source) == sha, "源文件已变化")
+    need(digest(target) == expected, "目标版本已变化，已阻止覆盖")
+    locks(source)
+    locks(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name("." + token(10) + ".tmp")
+    try:
+        shutil.copyfile(source, tmp)
+        need(digest(tmp) == sha and digest(source) == sha, "复制时文件发生变化")
+        locks(target)
+        need(digest(target) == expected, "发布时目标发生变化")
+        os.replace(tmp, target)
+        need(digest(target) == sha, "发布后的校验失败")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def version(db, rel, tid, actor, sha, note):
+    return db.execute("INSERT INTO versions(path,task,owner,hash,at,note) VALUES(?,?,?,?,?,?)",
+                      (rel,tid,actor,sha,now(),note)).lastrowid
+
+
+def claim(db, folder, actor, a):
+    need(actor in SIDES, "请通过已授权的客户端登记文件")
+    tid = a.get("task")
+    t = detail(db,tid)
+    require_rev(t,a)
+    need(t["owner"] == actor and t["stage"] in ("assigned","running"), "任务未授权当前执行方写入")
+    if t["parent"]:
+        need(detail(db,t["parent"])["stage"] in ("assigned","running"), "上级任务已暂停")
+    rel, action = relative(a.get("path")), a.get("action","claim")
+    meta = get(db,"room")
+    dirs = roots(db)
+    p = checked(dirs[actor], rel, meta["readonly"])
+    other_root = dirs[opposite(actor)]
+    mirror = checked(other_root, rel, meta["readonly"]) if other_root else None
+    entry = one(db, "SELECT * FROM files WHERE path=?", rel)
+    active = entry and entry["state"] == "claimed" and entry["expires"] > now()
+    owned = (entry and entry["owner"] == actor and entry["task"] == tid and
+             entry["epoch"] == meta["epoch"] and entry["revision"] == t["rev"])
+    locks(p)
+    if mirror:
+        locks(mirror)
+    if action in ("claim","renew"):
+        need(not active or owned, "已有其他任务持有此文件")
+        if active and owned:
+            db.execute("UPDATE files SET expires=? WHERE path=?", (now()+LEASE,rel))
+        else:
+            need(action == "claim", "租约失效，请重新获取文件状态")
+            sha = digest(p)
+            other = digest(mirror) if mirror else "-"
+            if a.get("base"):
+                need(a["base"] == sha, "文件版本已变化")
+            if entry and entry["state"] == "claimed" and not active:
+                need(sha == entry["base"] or a.get("base") == sha, "前一租约已过期且文件有变更，请核对版本")
+            artifacts(folder, p, sha)
+            vid = version(db,rel,tid,actor,sha,"开始编辑")
+            db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (rel,tid,actor,meta["epoch"],t["rev"],sha,other,now()+LEASE,vid,"claimed",sha,now()))
+            emit(db,actor,"claim","已领取文件 " + rel,task=tid)
+        ret = one(db, "SELECT * FROM files WHERE path=?",rel)
+        ret["draft"] = str(draft_path(dirs[actor],meta["id"],actor,rel))
+        return ret
+    need(active and owned, "文件所有权已变更或租约到期")
+    if action == "release":
+        need(digest(p) == entry["base"], "文件已修改，请提交版本后再交接")
+        sha = entry["base"]
+        state = "released"
+    elif action == "commit":
+        need(a.get("base") == entry["base"], "缺少本次领取的基线哈希")
+        draft = draft_path(dirs[actor],meta["id"],actor,rel)
+        src = draft if a.get("draft") else p
+        sha = digest(src)
+        need(sha != "-", "未找到修订文件")
+        need(a.get("hash") == sha, "提交的文件哈希与当前修订不符")
+        if mirror and p != mirror:
+            need(digest(mirror) == entry["mirror"], "对端文件已发生变化，请先处理冲突")
+        artifacts(folder,src,sha)
+        if src != p:
+            publish(src,p,entry["base"],sha)
+        if a.get("sync") and mirror and p != mirror:
+            need(entry["mirror"] in ("-",entry["base"],sha), "两端初始版本存在分歧，请另存后合并")
+            artifacts(folder,mirror,entry["mirror"])
+            publish(p,mirror,entry["mirror"],sha)
+        state = "committed"
+    else:
+        raise Problem("不支持的文件操作")
+    note = body(a.get("note") or ("已提交" if state=="committed" else "释放未修改文件"), 300)
+    vid = version(db,rel,tid,actor,sha,note)
+    db.execute("UPDATE files SET version=?,state=?,expires=0,hash=?,updated=? WHERE path=?",
+               (vid,state,sha,now(),rel))
+    emit(db,actor,"file",f"{rel} · {note} · {sha}",task=tid)
+    return {"version":vid, "path":rel, "hash":sha, "state":state}
+
+
+def draft_path(root,rid,side,rel):
+    p = Path(root) / ".dual-drafts" / rid / side / relative(rel)
+    need(p.resolve() == p.absolute() and (not p.is_file() or p.stat().st_nlink == 1), "草稿目录不可重定向")
+    return p
+
+
+def guard_write(db, actor, filenames, cwd):
+    """Gate declared editor paths. Shell tools cannot be fully mediated by native hooks."""
+    meta = get(db,"room")
+    base = roots(db).get(actor)
+    need(meta["state"] == "active" and base, "此房间只允许会话协作，或已暂停")
+    for name in filenames:
+        path = (Path(cwd or base) / name).absolute()
+        need(path.is_relative_to(base), "请在配对项目范围内编辑")
+        is_draft = path.is_relative_to(Path(base) / ".dual-drafts" / meta["id"] / actor)
+        if is_draft:
+            rel = str(path.relative_to(Path(base) / ".dual-drafts" / meta["id"] / actor)).replace("\\","/")
+            draft_path(base,meta["id"],actor,rel)
+        else:
+            rel = path.relative_to(base).as_posix()
+        source = checked(base,rel,meta["readonly"])
+        locks(source)
+        q = one(db,"SELECT f.*,t.stage,t.rev FROM files f JOIN tasks t ON t.id=f.task WHERE f.path=?",rel)
+        need(q and q["owner"]==actor and q["state"]=="claimed" and q["expires"]>now()
+             and q["epoch"]==meta["epoch"] and q["stage"] in ("assigned","running")
+             and q["revision"]==q["rev"], "请先用 room_claim 领取该文件或使用已授权的独立修订副本")
+        if not is_draft:
+            need(source.suffix.lower() not in OFFICE, "Office 文件请先写入专用修订副本")
+            need(digest(source) == q["hash"], "外部版本已改变，请核对修改后另存草稿")
+
+
+def guard_after(db, actor, filenames, cwd):
+    base = roots(db).get(actor)
+    if not base:
+        return
+    for name in filenames:
+        p = (Path(cwd or base) / name).absolute()
+        if p.is_relative_to(base) and not p.is_relative_to(Path(base)/".dual-drafts"):
+            rel = p.relative_to(base).as_posix()
+            p = checked(base,rel,get(db,"room")["readonly"])
+            db.execute("UPDATE files SET hash=? WHERE path=? AND owner=? AND state='claimed'",
+                       (digest(p),rel,actor))

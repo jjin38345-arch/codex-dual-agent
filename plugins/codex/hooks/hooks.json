@@ -1,0 +1,94 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex SessionStart",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex UserPromptSubmit",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex PreToolUse",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex PostToolUse",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex Stop",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex Interrupt",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex PreCompact",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook codex PostCompact",
+            "timeout": 6
+          }
+        ]
+      }
+    ]
+  }
+}

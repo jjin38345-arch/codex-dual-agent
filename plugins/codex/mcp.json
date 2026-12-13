@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "bridge": {
+      "type": "stdio",
+      "command": "python",
+      "args": [
+        "-B",
+        "-X",
+        "utf8",
+        "entry.py",
+        "mcp",
+        "codex"
+      ]
+    }
+  }
+}

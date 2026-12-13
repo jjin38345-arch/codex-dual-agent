@@ -1,0 +1,50 @@
+{
+  "collaboration": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python -B -X utf8 entry.py hook agy SessionStart",
+        "timeout": 6
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python -B -X utf8 entry.py hook agy PreInvocation",
+        "timeout": 6
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook agy PreToolUse",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -B -X utf8 entry.py hook agy PostToolUse",
+            "timeout": 6
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python -B -X utf8 entry.py hook agy Stop",
+        "timeout": 6
+      }
+    ]
+  }
+}
