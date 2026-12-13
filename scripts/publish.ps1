@@ -12,6 +12,8 @@ foreach ($kind in @('windows','source')) {
   $files += $file
   $files += "$file.sha256"
 }
+$files += Join-Path $source 'dist\Dual-Agent-AI-Install.txt'
+$notes = Join-Path $source 'docs\RELEASE.md'
 if (!$Publish) {
   Write-Output "Dry run. No publication. Repo $repo tag v$version"
   $files
@@ -23,6 +25,6 @@ if (git -C $source status --porcelain) { throw 'Commit or remove unrelated chang
 $tag = git -C $source rev-list -n 1 "v$version"
 if (!$tag -or $tag -ne (git -C $source rev-parse HEAD)) { throw 'Create and push the tag at the audited commit before publishing.' }
 $extra = @()
-if ($version.Contains('-')) { $extra += '--prerelease' }
-& gh release create "v$version" @files --repo $repo --verify-tag --title "Dual Agent v$version" --notes-file (Join-Path $source 'CHANGELOG.md') @extra
+if ($version.Contains('-')) { $extra += '--prerelease' } else { $extra += '--latest' }
+& gh release create "v$version" @files --repo $repo --verify-tag --title "Dual Agent v$version" --notes-file $notes @extra
 if ($LASTEXITCODE) { throw 'GitHub release was not created.' }

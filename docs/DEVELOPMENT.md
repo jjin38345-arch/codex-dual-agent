@@ -1,5 +1,7 @@
 # 开发与验收
 
+[首页](../README.md) · [使用指南](GUIDE.md) · [AI 安装说明](../AI_SETUP.md) · [发布流程](#发布)
+
 ## 结构
 
 `core` 是共享的 Python 运行库。`ui` 存放无需编译的面板。`plugins` 包含两个宿主的清单模板及共用技能。`scripts/assemble.py` 绑定安装路径，并将本地 stdio MCP、生命周期钩子、技能和界面装入各自包。构建过程不从用户正在使用的插件目录取文件。
@@ -14,14 +16,14 @@ Codex 适配 [本地插件](https://developers.openai.com/plugins/build/plugins)
 
 共享会话管理只通过认证面板开放。spaceChange 处理名称、置顶、未读和归档状态，不添加面向模型的删除工具。deletePreview 记录会话标识、代次、序号和当前记录数量，deleteSpace 要求单独确认并校验预览标记。只清理插件已登记的会话子目录和允许的本地文件。拒绝路径重定向、硬链接和未知文件。系统占用造成部分清理时，在列表中保留重试入口。
 
-新显示属性存储在单间数据库的 display 元数据中。已有数据库缺少该键时使用默认值。归档撤回旧通知、租约和配对，不请求任何宿主会话修改。若回退旧插件，先核对归档状态，旧版没有归档管理入口。
+会话显示设置保存在各自数据库的 `display` 元数据中。已有数据库缺少该键时使用默认值。归档撤回旧通知、租约和配对，不请求任何宿主会话修改。若回退旧插件，先核对归档状态，旧版没有归档管理入口。
 
 <img src="images/drawer.png" width="320" alt="窄屏共享会话抽屉">
 
 | 操作 | 作用 |
 |---|---|
 | room_pair | 查看状态、生成配对码、打开面板 |
-| room_context | 消费指定有效通知，恢复检查点或获取增量 |
+| room_context | 读取并确认有效通知，恢复检查点或获取增量 |
 | room_search | 按来源、任务、时间、关键词、版本、编号或证据引用查询 |
 | room_send | 更新、定向提问、回复和复核请求 |
 | room_task | 创建、状态、分工、接管、转交、取消、重新协商 |
@@ -58,10 +60,10 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 
 ## 发布
 
-1. 在 `VERSION`、`core/__init__.py`、两份清单、`ui/embed.js` 与更新日志对齐新版本。对照源文件白名单检查新增内容。
+1. 统一 `VERSION`、`core/__init__.py`、两份清单和 `ui/embed.js` 的版本。更新中英文首页的版本与下载链接、指南中的示例、[发布说明](RELEASE.md) 和[更新记录](../CHANGELOG.md)。在 `scripts/release.py` 的白名单中登记新增文件。
 2. 执行 `.\scripts\publish.ps1` 做本地演练。工具先运行测试，再检查清单、隐私标记、版本、语法、可解包性和哈希。人工检查图片、文档与 Git 暂存内容。
-3. Windows ZIP 含可安装运行库，source ZIP 另含自动测试与开发发布工具。两个文件都有独立 SHA-256 校验文件。更新器只接受项目仓库提供摘要的 Windows ZIP，或用户明确选定的本地可信发布包。
-4. 仅在明确获准发布后，将审查过的提交和对应标签推送到目标仓库，再用 `.\scripts\publish.ps1 -Publish`。默认命令不会创建远程仓库、上传或发布。
+3. Windows ZIP 含可安装运行库，source ZIP 另含自动测试与开发发布工具。两个文件都有独立 SHA-256 校验文件。`Dual-Agent-AI-Install.txt` 来自 `docs/INSTALL_PROMPT.txt`，和首页、AI 安装说明、发布说明的可复制文本保持一致。更新器只接受项目仓库提供摘要的 Windows ZIP，或用户明确选定的本地可信发布包。
+4. 仅在明确获准发布后，将审查过的提交和对应标签推送到目标仓库，再用 `.\scripts\publish.ps1 -Publish`。默认命令不会创建远程仓库、上传或发布。发布后检查正式标签指向、附件名称和 GitHub 的 SHA-256 摘要，再从公开链接下载并在隔离目录验证安装和回滚。
 
 参考 [GitHub Releases API](https://docs.github.com/en/rest/releases/releases)。
 

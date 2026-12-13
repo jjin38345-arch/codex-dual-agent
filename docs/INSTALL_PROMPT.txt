@@ -1,0 +1,5 @@
+请在这台 Windows 电脑上为 Codex 和 Antigravity 安装 Dual Agent。
+项目地址 https://github.com/jjin38345-arch/codex-dual-agent
+阅读 AI_SETUP.md，下载最新正式版的 Windows ZIP，核对 SHA-256 后用随包安装器安装。
+保留已有聊天、数据和其他插件，不替我信任钩子、配对或发消息。
+完成后核对插件版本，告诉我如何打开协作中心、还需手动完成哪些步骤。

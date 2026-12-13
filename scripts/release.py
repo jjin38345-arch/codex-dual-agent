@@ -23,7 +23,7 @@ COMPONENTS={
     "core":"__init__ __main__ adapters appview base context creation native desktop agenda intent delivery doctor files history hooks host legacy "
            "maintenance mcp schema service spaces store updates workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
@@ -45,6 +45,12 @@ plugins/shared/entry.py
 plugins/shared/openai.yaml
 plugins/shared/SKILL.md
 docs/DEVELOPMENT.md
+docs/GUIDE.md
+docs/PROMPTS.md
+docs/README_EN.md
+docs/INSTALL_PROMPT.txt
+docs/RELEASE.md
+docs/images/chat.png
 docs/images/overview.png
 docs/images/sidebar.png
 docs/images/pairing.png
@@ -125,9 +131,12 @@ def build():
     with zipfile.ZipFile(source) as z,zipfile.ZipFile(windows,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as release:
         for item in z.infolist():
             rel=item.filename.split("/",1)[1]
-            if rel.startswith("tests/") or rel in (".gitignore",".gitattributes","scripts/release.py","scripts/publish.ps1","docs/DEVELOPMENT.md"):
+            if rel.startswith("tests/") or rel in (".gitignore",".gitattributes","scripts/release.py","scripts/publish.ps1"):
                 continue
             release.writestr(item,z.read(item),compresslevel=9)
+    prompt=target/"Dual-Agent-AI-Install.txt"
+    prompt.write_bytes((SOURCE/"docs/INSTALL_PROMPT.txt").read_bytes().replace(b"\r\n",b"\n"))
+    print(digest(prompt),prompt.name)
     for path in (windows,source):
         sha=digest(path)
         path.with_suffix(".zip.sha256").write_text(sha+"  "+path.name+"\n",encoding="ascii")
