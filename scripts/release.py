@@ -47,6 +47,7 @@ plugins/shared/SKILL.md
 docs/DEVELOPMENT.md
 docs/images/overview.png
 docs/images/sidebar.png
+docs/images/pairing.png
 docs/images/drawer.png
 docs/images/small.png
 docs/images/updates.png""".split()

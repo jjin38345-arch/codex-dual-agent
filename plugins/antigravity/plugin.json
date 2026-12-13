@@ -1,6 +1,6 @@
 {
   "name": "codex-dual-agent",
-  "version": "4.1.0",
+  "version": "4.1.1",
   "description": "Pair one existing Codex chat with one Antigravity conversation. Share visible history locally, assign work both ways and review file revisions.",
   "displayName": "Dual Agent · 双向协作",
   "logo": "assets/mark.svg",

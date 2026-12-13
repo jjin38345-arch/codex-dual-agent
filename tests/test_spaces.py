@@ -217,3 +217,164 @@ class SpaceTest(RoomTest):
         self.change("archive")
         self.assertFalse(self.room()["pinned"])
         self.assertEqual(self.entries()[0]["id"],new)
+
+
+class PairManagementTest(RoomTest):
+    def legacy(self, extra=()):
+        file=agy_home()/"plugin_data/codex-dual-agent/state.json"
+        sessions={self.ids["agy"]:{"thread_id":self.ids["codex"],"active":True}}
+        sessions.update({a:{"thread_id":c,"active":True} for a,c in extra})
+        atomic(file,dumps({"sessions":sessions}))
+        return file
+
+    def unpair_args(self):
+        r=next(p for p in panel(self.lib,"legacyPairs",{})["current"] if p["id"]==self.rid)
+        return {**self.ids,"action":"unbind","room":r["id"],"epoch":r["epoch"],
+                "revision":r["revision"],"confirm":True}
+
+    def test_manager_groups_active_and_legacy_without_sync(self):
+        pairs=[(str(uuid.uuid4()),str(uuid.uuid4())),(str(uuid.uuid4()),str(uuid.uuid4()))]
+        path=self.legacy(pairs)
+        before=path.read_bytes()
+        s=panel(self.lib,"legacyPairs",{})
+        self.assertEqual([self.rid],[r["id"] for r in s["current"]])
+        self.assertEqual([p["state"] for p in s["pairs"]],["active","legacy","legacy"])
+        self.assertEqual(s["pairs"][0]["bound"],self.rid)
+        self.assertEqual(before,path.read_bytes())
+        self.assertEqual(len(self.lib.list()),1)
+        self.assertFalse(self.snap()["outbox"])
+
+    def test_unpair_paused_releases_only_target(self):
+        path=self.legacy()
+        before=path.read_bytes()
+        other=self.lib.pair(dict(self.opts,codex=str(uuid.uuid4()),agy=str(uuid.uuid4())))["id"]
+        self.call(PANEL,"room_control",action="pause")
+        a=self.unpair_args()
+        self.assertEqual(panel(self.lib,"legacyPairs",{})['current'][-1]["state"],"paused")
+        panel(self.lib,"spaceChange",a)
+        self.assertEqual(self.snap()["state"],"unbound")
+        self.assertEqual([other],[r["id"] for r in self.lib.list()])
+        r=panel(self.lib,"legacyPairs",{})
+        self.assertFalse(r["pairs"][0]["bound"])
+        self.assertEqual(r["pairs"][0]["state"],"unbound")
+        self.assertEqual(path.read_bytes(),before)
+        self.assertRaises(Problem,panel,self.lib,"spaceChange",a)
+        self.assertIsNone(self.lib.find("agy",self.ids["agy"]))
+
+    def test_unpair_does_not_delete_history_or_project_or_touch_agents(self):
+        self.legacy()
+        task=self.task(text="保留此项交付")
+        report=self.roots['agy']/"report.md"
+        atomic(report,"latest manual edit")
+        self.call("agy","room_claim",task=task["id"],rev=1,path="report.md")
+        args=self.unpair_args()
+        for s in SIDES:
+            self.assertRaises(Problem,panel,self.lib,"spaceChange",dict(args,**{s:str(uuid.uuid4())}))
+        self.assertRaises(Problem,panel,self.lib,"spaceChange",dict(args,confirm=False))
+        self.assertRaises(Problem,dispatch,self.lib,"agy","spaceChange",dict(args,ref=self.refs["agy"]))
+        with patch("core.adapters.send_native") as native:
+            row=panel(self.lib,"spaceChange",args)
+            native.assert_not_called()
+        self.assertEqual(row["state"],"unbound")
+        self.assertFalse(self.lib.list())
+        self.assertEqual(self.snap()["outbox"][0]["state"],"expired")
+        self.assertEqual(self.snap()["files"][0]["state"],"released")
+        self.assertEqual(self.snap()["tasks"][0]["text"],"保留此项交付")
+        self.assertEqual(report.read_text(),"latest manual edit")
+        self.assertEqual(sync(self.lib,self.rid,"codex",native=False)["state"],"unbound")
+        self.assertFalse(handle("agy","PreInvocation",{"conversationId":self.ids["agy"]},self.lib))
+        self.assertTrue(self.lib.export(self.rid)["count"])
+        new=self.lib.pair(self.opts)["id"]
+        self.assertNotEqual(new,self.rid)
+        self.assertRaises(Problem,panel,self.lib,"spaceChange",args)
+        self.assertEqual(self.lib.find("agy",self.ids["agy"]),new)
+
+    def test_legacy_conflict_archived_and_invalid_data(self):
+        old=self.legacy([(str(uuid.uuid4()),self.ids["codex"])])
+        self.assertEqual(panel(self.lib,"legacyPairs",{})["pairs"][1]["state"],"occupied")
+        p=self.unpair_args()
+        panel(self.lib,"spaceChange",dict(p,action="archive"))
+        self.assertEqual(panel(self.lib,"legacyPairs",{})["pairs"][0]["state"],"archived")
+        self.assertRaises(Problem,panel,self.lib,"spaceChange",p)
+        self.assertEqual(self.snap()["state"],"archived")
+        atomic(old,"not valid JSON")
+        result=panel(self.lib,"legacyPairs",{})
+        self.assertTrue(result["warning"])
+        self.assertEqual(result["current"],[])
+
+    def test_active_without_legacy_and_stale_revision(self):
+        before=self.unpair_args()
+        self.assertEqual(panel(self.lib,"legacyPairs",{})["pairs"],[])
+        panel(self.lib,"spaceChange",dict(before,action="rename",name="新名称"))
+        self.assertRaises(Problem,panel,self.lib,"spaceChange",before)
+        self.assertEqual(self.snap()["state"],"active")
+        self.assertEqual(panel(self.lib,"legacyPairs",{})["current"][0]["name"],"新名称")
+
+    def removal(self,entry):
+        return {"agy":entry["agy"],"codex":entry["codex"],"stamp":entry["stamp"],"confirm":True}
+
+    def test_delete_legacy_unpaired_record_only(self):
+        agy,codex=str(uuid.uuid4()),str(uuid.uuid4())
+        path=self.legacy([(agy,codex)])
+        obj=read_json(path)
+        obj["version"]=1
+        obj["threads"]={codex:{"last_task_id":"saved"}}
+        obj["other"]={"untouched":True}
+        obj["sessions"][agy]["conversation_id"]=agy
+        obj["sessions"][agy]["primary_dir"]=str(self.roots["agy"])
+        atomic(path,dumps(obj))
+        before=self.snap()
+        live=agy_home()/"brain"/agy/".system_generated/logs/transcript.jsonl"
+        project=self.roots["agy"]/"document.md"
+        thread=codex_home()/"sessions"/("rollout-"+codex+".jsonl")
+        for file in (live,thread,project):
+            atomic(file,"keep")
+        entry=panel(self.lib,"legacyPairs",{})["pairs"][1]
+        a=self.removal(entry)
+        self.assertRaises(Problem,panel,self.lib,"removeLegacyPair",dict(a,confirm=False))
+        self.assertRaises(Problem,panel,self.lib,"removeLegacyPair",dict(a,codex=self.ids["codex"]))
+        self.assertRaises(Problem,panel,self.lib,"removeLegacyPair",dict(a,stamp="changed"))
+        self.assertRaises(Problem,dispatch,self.lib,"agy","removeLegacyPair",dict(a,ref=self.refs["agy"],room=self.rid))
+        self.assertEqual(obj,read_json(path))
+        panel(self.lib,"removeLegacyPair",a)
+        del obj["sessions"][agy]
+        self.assertEqual(obj,read_json(path))
+        self.assertEqual(before,self.snap())
+        self.assertEqual(self.lib.find("agy",self.ids["agy"]),self.rid)
+        self.assertRaises(Problem,panel,self.lib,"removeLegacyPair",a)
+        for file in (live,thread,project):
+            self.assertEqual(file.read_text(),"keep")
+
+    def test_delete_legacy_after_import_keeps_v4_and_other_entries(self):
+        path=self.legacy([(str(uuid.uuid4()),str(uuid.uuid4()))])
+        before=panel(self.lib,"legacyPairs",{})
+        owner=before["current"][0]
+        item=before["pairs"][0]
+        self.assertEqual(item["bound"],owner["id"])
+        panel(self.lib,"removeLegacyPair",self.removal(item))
+        after=panel(self.lib,"legacyPairs",{})
+        self.assertEqual(after["current"],before["current"])
+        self.assertEqual(after["pairs"],before["pairs"][1:])
+        self.assertEqual(self.snap()["state"],"active")
+        self.assertEqual(self.lib.find("codex",self.ids["codex"]),self.rid)
+        self.assertEqual(len(read_json(path)["sessions"]),1)
+
+    def test_delete_legacy_refuses_changed_and_corrupt_files(self):
+        path=self.legacy()
+        a=self.removal(panel(self.lib,"legacyPairs",{})["pairs"][0])
+        updated=read_json(path)
+        updated["sessions"][self.ids["agy"]]["binding_rev"]=9
+        for raw in (dumps(updated),"{","{}",'{"sessions":{},"sessions":{}}'):
+            atomic(path,raw)
+            self.assertRaises(Problem,panel,self.lib,"removeLegacyPair",a)
+            self.assertEqual(path.read_text(),raw)
+        self.assertEqual(self.snap()["state"],"active")
+
+    def test_failed_legacy_write_never_changes_current_binding(self):
+        path=self.legacy()
+        before=path.read_bytes()
+        a=self.removal(panel(self.lib,"legacyPairs",{})["pairs"][0])
+        with patch("core.base.atomic",side_effect=PermissionError("fixture")):
+            self.assertRaises(PermissionError,panel,self.lib,"removeLegacyPair",a)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertEqual(self.lib.find("codex",self.ids["codex"]),self.rid)

@@ -214,23 +214,111 @@ def dispatch(lib, side, name, a, *, host_session=None):
     return operate(lib, rid, side, name, a)
 
 
+def _legacy_file():
+    from .base import agy_home
+    path=agy_home()/"plugin_data"/"codex-dual-agent"/"state.json"
+    need(path.resolve()==path and (not path.exists() or (path.is_file() and path.stat().st_nlink==1)),
+         "旧版记录位置异常，已保留原文件")
+    return path
+
+
+def _legacy_stamp(cid,record):
+    return fingerprint(dumps([cid,record]))
+
+
+def remove_legacy(a):
+    """Forget one v3 pairing only. Do not follow paths stored in legacy data."""
+    from .base import atomic,identity
+    from .host import owner
+    need(a.get("confirm") is True,"请确认只删除所选的旧版配对记录")
+    agy=identity(a.get("agy"),"agy")
+    codex=identity(a.get("codex"),"codex")
+    path=_legacy_file()
+    lock=path.with_name("state.json.lock")
+    need(path.is_file(),"旧记录已不存在，请刷新")
+    need(lock.resolve()==lock and not lock.is_symlink() and
+         (not lock.exists() or (lock.is_file() and lock.stat().st_nlink==1)),"旧版记录锁定位置异常")
+    with owner(lock):
+        original=path.read_bytes()
+        def distinct(pairs):
+            obj=dict(pairs)
+            need(len(obj)==len(pairs),"旧版记录存在重复字段，已保留原文件")
+            return obj
+        try:
+            doc=json.loads(original.decode("utf-8-sig"),object_pairs_hook=distinct)
+        except (UnicodeError,json.JSONDecodeError):
+            raise Problem("旧版记录无法解析，已保留原文件") from None
+        need(isinstance(doc,dict) and doc.get("version",1)==1 and isinstance(doc.get("sessions"),dict),
+             "无法识别旧版记录格式，已保留原文件")
+        matches=[(cid,rec) for cid,rec in doc["sessions"].items()
+                 if isinstance(cid,str) and cid.lower()==agy]
+        need(len(matches)==1,"旧记录已变更，请刷新")
+        cid,record=matches[0]
+        need(isinstance(record,dict) and record.get("active") and
+             identity(record.get("thread_id"),"codex")==codex and
+             identity(record.get("conversation_id",cid),"agy")==agy and
+             _legacy_stamp(cid,record)==a.get("stamp"),"旧记录已变更，请刷新后重新确认")
+        del doc["sessions"][cid]
+        payload=json.dumps(doc,ensure_ascii=False,indent=2,allow_nan=False)+"\n"
+        need(_legacy_file()==path and path.read_bytes()==original,"旧记录正在被更新，请刷新后重试")
+        atomic(path,payload)
+    return {"removed":True}
+
+
 def old_pairs(lib):
-    from .base import agy_home, read_json, identity
-    legacy=read_json(agy_home()/"plugin_data/codex-dual-agent/state.json",{})
+    """Explicit panel request. Only v4's own live registry determines binding state."""
+    from .base import read_json, identity, database
+    from .spaces import summary
+    import sqlite3
+    current,history,occupied=[],{},{}
+    with database(lib.index,write=False) as idx:
+        entries=rows(idx,"SELECT id,active,agy,codex FROM rooms ORDER BY created DESC")
+    for item in entries:
+        key=(item["agy"],item["codex"])
+        if item["active"]:
+            for side in SIDES:
+                occupied[(side,item[side])]=item["id"]
+        try:
+            with lib.connect(item["id"],False) as db:
+                view=summary(db)
+                ids=dict(db.execute("SELECT side,session FROM peers"))
+                if any(item[s]!=ids.get(s) for s in SIDES):
+                    continue
+                if item["active"] and view["active"]:
+                    current.append({**view,**ids})
+                elif view["state"] in ("unbound","archived"):
+                    history.setdefault(key,view)
+        except (OSError,Problem,sqlite3.Error):
+            continue
+    live={r["id"]:r for r in current}
+    try:
+        legacy=read_json(_legacy_file(),{})
+        sessions=legacy.get("sessions",{}) if isinstance(legacy,dict) else None
+        if not isinstance(sessions,dict):
+            raise ValueError
+    except (ValueError,OSError):
+        return {"current":current,"pairs":[],"warning":"旧版记录暂时无法读取，不影响当前配对。"}
     pairs=[]
-    for cid,rec in legacy.get("sessions",{}).items():
-        if not rec.get("active"):
+    for cid,rec in sessions.items():
+        if not isinstance(rec,dict) or not rec.get("active"):
             continue
         try:
             agy=identity(cid,"agy")
             codex=identity(rec.get("thread_id"),"codex")
         except Problem:
             continue
-        bound=lib.find("agy",agy)
+        left=occupied.get(("agy",agy))
+        right=occupied.get(("codex",codex))
+        bound=left if left and left==right and left in live else None
+        prior=history.get((agy,codex))
+        state=(live[bound]["state"] if bound else "occupied" if left or right else
+               prior["state"] if prior else "legacy")
         pairs.append({"agy":agy,"codex":codex,"agyRoot":rec.get("primary_dir") or "",
                       "codexRoot":rec.get("mirror_dir") or "","readonly":rec.get("readonly_zones") or [],
-                      "bound":bound if bound and bound==lib.find("codex",codex) else None})
-    return {"pairs":pairs}
+                      "stamp":_legacy_stamp(cid,rec),
+                      "bound":bound,"state":state,"prior":prior["id"] if prior else None,
+                      "name":prior["name"] if prior else ""})
+    return {"current":current,"pairs":pairs}
 
 
 def configure_roots(lib,rid,a):
@@ -269,6 +357,8 @@ def panel(lib, name, a):
         return manage(lib, name, a)
     if name=="legacyPairs":
         return old_pairs(lib)
+    if name=="removeLegacyPair":
+        return remove_legacy(a)
     if name=="configureRoots":
         return configure_roots(lib,rid,a)
     if name in ("storage","storagePreview","storageApply","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):

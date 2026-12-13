@@ -14,6 +14,7 @@
     <div class="brand"><img src="/mark.svg" alt=""><div>协作中心<small>DUAL AGENT</small></div>
       <button class="icon" data-do="closeRail" data-icon="rail" aria-label="收起侧栏" title="收起侧栏"></button></div>
     <button class="sideaction create" data-do="pair" data-icon="new">新建共享会话</button>
+    <button class="manage-pairs" data-do="oldPairs" data-icon="link">管理配对</button>
     <label class="findspace" data-icon="search"><input type="search" autocomplete="off" id="spaceQuery" placeholder="搜索共享会话" aria-label="搜索共享会话"></label>
     <div class="spacefilters" aria-label="会话筛选">
       <button data-do="showLive" aria-pressed="true">会话 <span id="liveCount"></span></button>
@@ -51,6 +52,7 @@
           <option value="auto">自动判断</option><option value="always">始终协商</option><option value="off">关闭协商</option>
         </select></label>
         <button class="quiet" id="pause" data-do="pause">暂停</button>
+        <button class="quiet unlink" id="unlink" data-do="unbind" hidden>取消配对</button>
         <button class="quiet" id="unarchive" data-do="restoreCurrent" hidden>移出归档</button>
         <button class="primary mini" data-do="newTask" id="quickTask">＋ 新任务</button>
       </div>
@@ -60,9 +62,9 @@
       <h2>让两个聊天一起工作</h2>
       <p>配对一个 Codex 聊天和一个 Antigravity 聊天。<br>在这里查看共同记录、分配工作、核对交付。</p>
       <button class="primary" data-do="pair">＋　配对已有聊天</button>
-      <button class="quiet" data-do="oldPairs">选择旧配对</button>
+      <button class="quiet" data-do="oldPairs">管理配对</button>
       <button class="quiet" data-do="showArchived" id="seeArchived" hidden>查看已归档</button>
-      <p class="hint">只在本机保存。可随时解绑，原聊天保持独立。</p>
+      <p class="hint">只在本机保存。可随时取消配对，原聊天保持独立。</p>
     </div>
     <div id="workspace" hidden>
       <div class="notice" id="notice" hidden></div>

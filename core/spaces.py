@@ -93,6 +93,16 @@ def change(db,idx,room,a):
         if action=="pin":
             need(room["state"]!="archived","请先移出归档再置顶")
         flags["pinned" if action=="pin" else "unread"]=a["value"]
+    elif action=="unbind":
+        need(a.get("confirm") is True,"请先确认要取消的配对")
+        need(room["state"] in ("active","paused"),"该共享会话已取消配对或归档")
+        peer_ids=dict(db.execute("SELECT side,session FROM peers"))
+        need(all(a.get(s)==peer_ids.get(s) for s in SIDES),"配对信息已变化，请重新核对")
+        need(idx.execute("UPDATE rooms SET active=0 WHERE id=? AND active=1",(rid,)).rowcount==1,
+             "原配对已失效，请刷新")
+        detach(db,room)
+        room["state"]="unbound"
+        emit(db,PANEL,"control","已取消配对。停止跨端同步与通知，保留此共享会话的历史。")
     elif action=="archive":
         need(room["state"] in ("active","paused","unbound"),"此会话已归档")
         idle(db,room)

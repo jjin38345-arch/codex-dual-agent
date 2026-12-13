@@ -49,6 +49,8 @@ const inform=message=>{
 };
 function dialog(title,html,ok='',action=null){
   $('ok').classList.remove('destructive');
+  $('dialog').classList.remove('pair-manager');
+  $('dialogactions').querySelector('[data-do="close"]').textContent='取消';
   $('dialogtitle').textContent=title;
   $('dialogbody').innerHTML=html;
   $('dialogerror').textContent='';
@@ -56,6 +58,7 @@ function dialog(title,html,ok='',action=null){
   $('dialogactions').hidden=!ok;
   modalAction=action;
   if(!$('dialog').open)$('dialog').showModal();
+  $('dialog').scrollTop=0;
 }
 $('dialogform').onsubmit=async e=>{
   e.preventDefault();if(!modalAction||busy)return;
@@ -112,16 +115,17 @@ async function refresh(bottom=false){
   }
   if(tab==='settings')return;
   $('title').textContent=snap.name;
-  $('subtitle').textContent=({active:'已配对',paused:'已暂停',unbound:'已解绑',archived:'已归档'})[room.state]+' · '+room.peers.reduce((n,p)=>n+p.synced,0)+' 条原生记录';
+  $('subtitle').textContent=({active:'已配对',paused:'已暂停',unbound:'已取消配对',archived:'已归档'})[room.state]+' · '+room.peers.reduce((n,p)=>n+p.synced,0)+' 条原生记录';
   $('mode').value=room.mode;$('mode').disabled=room.state!=='active';
   $('modeBox').hidden=['archived','unbound'].includes(room.state);
   $('unarchive').hidden=room.state!=='archived';
   $('quickTask').hidden=room.state!=='active';
   $('pause').hidden=['unbound','archived'].includes(room.state);
+  $('unlink').hidden=!['active','paused'].includes(room.state);
   $('pause').textContent=room.state==='paused'?'恢复':'暂停';
   const warnings=[];
   if(room.state==='paused')warnings.push('已暂停新的协作与写入，已发出的宿主操作可能仍在运行。');
-  if(room.state==='unbound')warnings.push('已解绑。仅显示本地归档。');
+  if(room.state==='unbound')warnings.push('已取消配对。此处保留共享历史，两端已停止同步。');
   if(room.state==='archived')warnings.push('此共享会话已归档。历史可查，两端同步和任务通知已停止。');
   if(room.state==='active'&&!room.relay.agentapi)warnings.push('Antigravity 通知待连接 · 发往该端的消息将保留在队列');
   if(room.state==='active'&&room.issues)warnings.push(...Object.values(room.issues));
@@ -325,9 +329,9 @@ async function settingsPage(group=settingsGroup){
   const manage='<section class="settingslist" data-group="manage">'+
     setting('连接状态','核对客户端版本、消息通道及插件启用情况。',btn('doctor','连接诊断'))+
     setting('配对已有聊天','选择两个聊天，或在两侧分别生成一次性配对码。',btn('pair','新建配对')+btn('code','生成配对码'))+
-    setting('从 v3 导入','仅读取旧绑定的聊天编号和目录。选择并确认后才会启用。',btn('oldPairs','选择旧配对'))+
+    setting('管理配对','查看和取消当前配对，或从 v3 导入旧记录。',btn('oldPairs','管理配对'))+
     (rid&&room.state==='active'?setting('项目工作目录','留空时只共享会话。变更后重新签发文件授权。',btn('roots','调整目录')):'')+
-    (rid?setting('当前空间',room.name,btn('syncInfo','同步详情')+(['active','paused'].includes(room.state)?btn('unbind','解除配对','','danger'):'')):'')+
+    (rid?setting('当前空间',room.name,btn('syncInfo','同步详情')+(['active','paused'].includes(room.state)?btn('unbind','取消配对','','quiet unlink'):'')):'')+
     setting('共享会话','仅管理插件中的配对、名称和本地共享记录。',btn('rooms','会话列表')+btn('showArchived','已归档'))+
     '</section>';
   $('view').innerHTML='<div class="settingspage">'+nav+storage+updates+manage+'</div>';
@@ -405,17 +409,93 @@ async function showText(seq,offset=0){
     (m.next?btn('part','下一段',seq+':'+m.next):''));
   $('dialog').scrollTop=0;
 }
+let oldEntries=[];
+function pairNames(p,full=false){
+  return '<div class="pair-ids'+(full?' complete':'')+'">'+['agy','codex'].map(side=>
+    '<span title="'+esc(p[side])+'">'+names[side]+' <code>'+esc(full?p[side]:p[side].slice(0,8))+'</code></span>').join('<i aria-hidden="true">↔</i>')+'</div>';
+}
+async function pairInfo(){
+  const info=await api('legacyPairs');
+  if(!Array.isArray(info.current))throw new Error('请重新加载协作插件后管理配对。');
+  return info;
+}
+async function managePairs(notice=''){
+  hideDrawer();
+  const info=await pairInfo();
+  const active=info.current.slice().sort((a,b)=>Number(b.id===rid)-Number(a.id===rid));
+  oldEntries=[...info.pairs.filter(p=>!p.bound),...info.pairs.filter(p=>p.bound)];
+  const pane=(name,count)=>'<h3 class="pair-title">'+name+' <span>'+count+'</span></h3>';
+  const live=active.map(p=>'<section class="pair-row active-pair"><div class="pair-leading"><div class="pair-titleline"><strong>'+
+      esc(p.name)+'</strong><span class="pair-state '+(p.state==='active'?'paired':'idle')+'">'+
+      (p.state==='active'?'已配对':'已暂停')+'</span></div>'+pairNames(p)+'</div><div class="actions">'+
+      (p.id===rid?'':btn('openPaired','打开',p.id,'link'))+btn('unbind','取消配对',p.id,'quiet unlink')+'</div></section>').join('');
+  const legacyRow=(p,i)=>{
+    const state=p.bound?'新版已配对':({occupied:'聊天已在其他配对中',legacy:'未导入',unbound:'已取消配对',archived:'已归档'})[p.state]||'未导入';
+    const name=active.find(row=>row.id===p.bound)?.name||p.name||'旧版记录 '+(i+1);
+    const controls=(p.state==='archived'?btn('openPaired','查看归档',p.prior):
+      p.state==='occupied'||p.bound?'':btn('importPair',p.state==='unbound'?'重新配对':'导入',i,'quiet'))+
+      btn('deleteOldPair','删除旧记录',i,'remove-legacy');
+    return '<section class="pair-row"><div class="pair-leading"><div class="pair-titleline"><strong>'+esc(name)+
+      '</strong><span class="pair-state">'+state+'</span></div>'+pairNames(p)+'</div><div class="actions">'+controls+'</div></section>';
+  };
+  const availableOld=oldEntries.map((p,i)=>p.bound?'':legacyRow(p,i)).join('');
+  const imported=oldEntries.map((p,i)=>p.bound?legacyRow(p,i):'').join('');
+  const previous=availableOld+(imported?'<details class="paired-records"><summary>已在新版配对的旧记录（'+oldEntries.filter(p=>p.bound).length+'）</summary>'+imported+'</details>':'');
+  dialog('管理配对',(notice?'<p class="pair-success" role="status">'+esc(notice)+'</p>':'')+
+    pane('当前配对',active.length)+(live||'<p class="pairs-empty">还没有已配对的会话。可新建配对或导入旧记录。</p>')+
+    (previous?pane('旧版记录',oldEntries.length)+'<p class="hint">来自 v3。删除旧记录不会取消新版配对，也不会删除原生聊天。</p>'+previous:'')+
+    (info.warning?'<p class="warning">'+esc(info.warning)+'</p>':'')+
+    '<div class="pair-footer">'+btn('pair','＋ 新建配对','','primary')+btn('close','关闭列表')+'</div>');
+  $('dialog').classList.add('pair-manager');
+}
+function removeOldPair(index){
+  const entry=oldEntries[Number(index)];
+  if(!entry?.stamp)throw new Error('请重新打开管理配对，核对最新记录。');
+  const selected={agy:entry.agy,codex:entry.codex,stamp:entry.stamp};
+  dialog('删除这条旧版记录？','<div class="unpair-target"><strong>v3 配对记录</strong>'+pairNames(entry,true)+'</div>'+
+    '<p>只从 v3 配对列表移除这一条。'+(entry.bound?'当前新版配对继续生效。':'')+'</p>'+
+    '<p>共享历史、任务回执、两端原生聊天和项目文件都会保留。</p>'+
+    '<p class="hint">删除后不能从列表还原，仍可使用聊天链接重新配对。</p>',
+    '确认删除旧记录',async()=>{
+      await api('removeLegacyPair',{...selected,confirm:true});
+      await managePairs('已删除所选的 v3 配对记录。');
+    });
+  $('ok').classList.add('destructive');
+  const stay=$('dialogactions').querySelector('[data-do="close"]');
+  stay.textContent='保留记录';stay.focus();
+}
+async function confirmUnpair(id,fromManager=false){
+  const selected=(await pairInfo()).current.find(p=>p.id===id);
+  if(!selected){
+    await loadSpaces();
+    if(fromManager)return managePairs('该配对已变更。请查看最新状态。');
+    if(id===rid)await reloadSpacesAfter(id);
+    return inform('该会话已不在当前配对中。');
+  }
+  const frozen={...address(selected),codex:selected.codex,agy:selected.agy};
+  dialog('取消这组配对？','<div class="unpair-target"><strong>'+esc(selected.name)+'</strong>'+pairNames(selected,true)+'</div>'+
+    '<p>停止两端同步和后续派单，撤销待处理通知与协作写入权限。</p>'+
+    '<p>保留共享历史、任务、文件版本和两端原生聊天。需要暂时停止时可用「暂停」。</p>'+
+    '<p class="hint">已在客户端启动的操作可能仍在进行。</p>',
+    '确认取消配对',async()=>{
+      await api('spaceChange',{...frozen,action:'unbind',confirm:true});
+      await reloadSpacesAfter(id);
+      if(fromManager)await managePairs('已取消配对，共享历史已保留。');
+      else{$('dialog').close();inform('已取消配对，共享历史已保留。')}
+    });
+  const stay=$('dialogactions').querySelector('[data-do="close"]');
+  stay.textContent='保留配对';
+  stay.focus();
+}
+
 async function action(op,key){
-  if(op==='oldPairs'){
-    const info=await api('legacyPairs');
-    if(!info.pairs.length)return inform('没有找到可导入的旧配对。');
-    dialog('选择旧配对',select('Antigravity 与 Codex 编号','item',Object.fromEntries(info.pairs.map((p,i)=>
-      [i,p.agy.slice(0,8)+' ↔ '+p.codex.slice(0,8)+(p.bound?' · 已配对':'')]))),'核对详情',async a=>{
-        const selected=info.pairs[Number(a.item)];
-        if(selected.bound){await choose(selected.bound);await action('roots',selected);return}
-        pair(selected);
-      });
-    return;
+  if(op==='oldPairs')return managePairs();
+  if(op==='deleteOldPair')return removeOldPair(key);
+  if(op==='openPaired')return list(key);
+  if(op==='importPair'){
+    const selected=oldEntries[Number(key)];
+    if(!selected||!['legacy','unbound'].includes(selected.state))throw new Error('请刷新配对列表。');
+    return pair(selected.state==='unbound'?{agy:selected.agy,codex:selected.codex}:selected);
   }
   if(op==='roots'){
     const old=typeof key==='object'&&key?key:{};
@@ -495,7 +575,7 @@ async function action(op,key){
   }
   if(op==='settings')return dialog('管理共同会话','<h3>'+esc(room.name)+'</h3><p class="minor">本地存储　'+esc(lib.data)+'</p>'+
     '<div class="card actions">'+btn('syncInfo','同步详情')+btn('export','导出私有归档')+btn('doctor','连接诊断')+'</div>'+
-    (room.state!=='unbound'?btn('unbind','解除配对','','danger'):''));
+    (['active','paused'].includes(room.state)?btn('unbind','取消配对','','quiet unlink'):''));
   if(op==='export'){
     const ret=await api('export');
     return dialog('已导出 '+ret.count+' 条记录','<p class="preserve">'+esc(ret.path)+'</p><p class="hint">包含项目私有资料，请勿提交到公开仓库。</p>');
@@ -506,8 +586,7 @@ async function action(op,key){
   }
   if(op==='redeliver')return dialog('重新投递','<p>原客户端可能已在处理。请确认目标聊天没有收到这一条通知。</p>',
     '已核对，重新投递',()=>mutate('redeliver',{notice:key,confirm:true}));
-  if(op==='unbind')return dialog('解除配对','<p>立即停止同步并撤销未完成的通知。保留共享历史，原聊天不受影响。</p>',
-    '解除配对',async()=>{await mutate('room_control',{action:'unbind'});await list(rid)});
+  if(op==='unbind')return confirmUnpair(key||rid,!!key);
   if(op==='pause')return mutate('room_control',{action:room.state==='paused'?'resume':'pause'});
   if(op==='decide')return dialog('新增项目决策',area('记录双方需要遵循的选择与限制','text'),'保存',a=>mutate('room_control',{action:'decision',...a}));
   if(op==='invalidate')return dialog('撤回项目决策','<p>保留记录，恢复上下文时不再引用该决策。</p>','撤回',()=>mutate('room_control',{action:'invalidate',decision:Number(key)}));
@@ -634,7 +713,7 @@ function drawSpaces(){
     buckets[group].push(r);
   }
   if(archived)buckets['已归档'].sort((a,b)=>(b.archivedAt||0)-(a.archivedAt||0));
-  const states={paused:'已暂停',unbound:'已解绑',deleting:'待清理',offline:'不可用'};
+  const states={paused:'已暂停',unbound:'已取消配对',deleting:'待清理',offline:'不可用'};
   function line(r){
     const state=states[r.state]||'';
     const selected=r.id===rid;
@@ -701,6 +780,7 @@ function openSpaceMenu(id,opener,point){
     (inArchive?'':item('pin',r.pinned?'取消置顶':'置顶','P',r.pinned?'unpin':'pin'))+
     item('unread',r.unread?'标记为已读':'标记为未读','U',r.unread?'read':'unread')+
     '<hr>'+item('copy','复制会话名','')+item('export','导出共享记录','')+'<hr>'+
+    (r.active?item('unbind','取消配对','','broken'):'')+
     (inArchive?item('restore','移出归档','A'):item('archive','归档','A'))+item('delete','永久删除',''));
   menu.hidden=false;
   const rect=opener.getBoundingClientRect();
@@ -717,6 +797,7 @@ async function reloadSpacesAfter(id){
 }
 async function spaceAction(op,r){
   if(!r)throw new Error('请刷新列表后重试。');
+  if(op==='unbind')return confirmUnpair(r.id);
   const label='<strong class="target-name">'+esc(r.name)+'</strong>';
   const update=async (act,data)=>{await changeSpace(r,act,data);await reloadSpacesAfter(r.id)};
   if(op==='rename'){
