@@ -1,8 +1,8 @@
 **Dual Agent v4.2.3 · Codex × Antigravity 双向协作**
 
-在任一原生聊天里提出任务，让两端分工、互查，在本机面板查看进度和结果。
+在协作中心配对一次，以后在 Codex 或 Antigravity 的任一配对聊天里发出协作指令，双方就能分工、复核并汇总结果。
 
-[下载 Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256) · [下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.2.3/docs/GUIDE.md)
+[下载 Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256) · [下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/main/docs/GUIDE.md)
 
 ### 让 AI 安装
 
@@ -20,7 +20,15 @@
 
 1. 使用 Windows、Python 3.10+，确认 `codex` 和 `agy` 可用。
 2. 核对 Windows ZIP 的 SHA-256，解压后双击 `Install.cmd`。下方的 source 包供开发使用。
-3. 重新加载两个插件，在 Codex 的 `/hooks` 中审阅钩子。从 Antigravity **插件 → 协作中心** 进入，或双击 `Open-Panel.cmd`。
+3. 重新加载两个插件，在 Codex 的 `/hooks` 中审阅钩子。
+
+### 开始协作
+
+1. 直接点击 Antigravity 左侧栏的 **协作中心**，选择 **新建共享会话**。
+2. 选项目、填名称，在 **首个任务** 中填写共同目标，确认共享范围并配对。也可以留空，之后从聊天发起。
+3. 看到 **已配对** 就可以关闭面板。如果填写了首个任务，配对成功后会自动启动。日常只需在任一已配对聊天里要求双方协作。
+
+![首次配对和日常协作流程](https://raw.githubusercontent.com/jjin38345-arch/codex-dual-agent/main/docs/images/workflow.png)
 
 ### 这版可以做什么
 

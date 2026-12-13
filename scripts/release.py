@@ -50,6 +50,11 @@ docs/PROMPTS.md
 docs/README_EN.md
 docs/INSTALL_PROMPT.txt
 docs/RELEASE.md
+docs/images/workflow.png
+docs/images/workflow-en.png
+docs/images/workflow-mobile.png
+docs/images/workflow-mobile-en.png
+docs/images/pair-controls.png
 docs/images/chat.png
 docs/images/overview.png
 docs/images/sidebar.png

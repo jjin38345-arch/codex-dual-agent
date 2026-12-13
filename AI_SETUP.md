@@ -59,9 +59,9 @@ python -B -X utf8 scripts/verify_host.py
 | 安装版本 | `doctor` 的 `codexInstalled` 为真，`agyVersion` 与目标版本一致。`verify_host.py` 返回的 `version` 也应匹配 |
 | Codex | `enabled` 为真，`mcp` 含 `dual_room`。v4.2.3 应识别 8 个钩子。请用户自行在 `/hooks` 审阅 `codex-dual-agent@dual-agent-local` |
 | Antigravity | `sidecarConfigured` 表示已配置。`sidecarOnline`、`agentapi` 表示当前连接情况。未就绪时提示用户重新加载插件，检查 **设置 → 协作与诊断** |
-| 面板 | 告诉用户可从 Antigravity 的 **插件 → 协作中心** 进入，也可以双击随包的 `Open-Panel.cmd` |
+| 面板 | 提示用户直接点击 Antigravity 左侧栏的 **协作中心**。备用入口为随包的 `Open-Panel.cmd` |
 
-分别汇报安装、加载和连接结果。没有成功回执就不宣称已经实测双向投递。用户未指定测试聊天时，不创建或配对会话，不发送待命或测试消息。
+分别汇报安装、加载和连接结果。说明用户可在 **协作中心 → 新建共享会话** 配对并填写首个任务，后续可直接在任一已配对聊天中要求双方协作。没有成功回执就不宣称已经实测双向投递。用户未指定测试聊天时，不创建或配对会话，不发送待命或测试消息。
 
 ## 权限和恢复
 

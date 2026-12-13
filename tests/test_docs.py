@@ -35,11 +35,34 @@ class PublicDocsTest(unittest.TestCase):
                     ("review", ""), ("resume", ""), ("solo", "")]
         actual = [parse(x) for x in prompts("docs/PROMPTS.md")]
         self.assertEqual(actual, [dict(intent=kind, mode=mode) for kind, mode in expected])
+        # Keep bilingual routing coverage independent of the README layout.
+        for table in (
+            ("你们共同研究导入速度慢的原因，先商量好方案给我看。",
+             "你们协作完成这次修复，直接执行。交付补丁、复现步骤和测试结果。",
+             "让另一边检查一下，按原始数据重算，列出不一致的行。"),
+            ("Work together on import performance. Plan first and wait for my approval.",
+             "Split the task and execute directly. Deliver a patch and regression tests.",
+             "Ask the other agent to review the calculations against the original data."),
+        ):
+            self.assertEqual([parse(row) for row in table],
+                             [dict(intent=kind, mode=mode) for kind, mode in expected[2:5]])
+
+    def test_sidebar_and_native_chat_instructions(self):
+        for name in ("README.md", "docs/README_EN.md", "AI_SETUP.md", "docs/GUIDE.md", "docs/RELEASE.md"):
+            with self.subTest(name=name):
+                content = read(name)
+                self.assertNotIn("插件 → 协作中心", content)
+                self.assertNotIn("Plugins → 协作中心", content)
+                self.assertRegex(content, r"Antigravity[^\n]{0,20}(?:左侧栏|left sidebar)[^\n]{0,28}协作中心|协作中心[^\n]{0,60}Antigravity left sidebar")
         for name in ("README.md", "docs/README_EN.md"):
             with self.subTest(name=name):
-                table = read(name).split("| --- | --- |", 1)[1].strip().split("\n\n", 1)[0]
-                actual = [parse(row.split("|")[2].strip()) for row in table.splitlines()]
-                self.assertEqual(actual, [dict(intent=kind, mode=mode) for kind, mode in expected[2:5]])
+                top = read(name).split("```text", 1)[0]
+                self.assertIn("新建共享会话", top)
+                self.assertIn("已配对", top)
+                self.assertIn("workflow-mobile", top)
+                self.assertIn("pair-controls.png", top)
+                self.assertNotIn("images/chat.png", top)
+                self.assertNotIn("images/autonomy.png", top)
 
     def test_release_links_match_the_updater(self):
         base = f"{HOME}/releases/download/v{__version__}/"
@@ -54,7 +77,7 @@ class PublicDocsTest(unittest.TestCase):
     def test_document_links_resolve(self):
         for page in [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]:
             text = page.read_text(encoding="utf-8")
-            links = re.findall(r'\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"', text)
+            links = re.findall(r'\]\(([^)\s]+)\)|(?:href|src|srcset)="([^"]+)"', text)
             for markdown, html in links:
                 link = markdown or html
                 if link.startswith("https://"):

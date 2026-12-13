@@ -1,28 +1,54 @@
 <div align="center">
-  <img src="../ui/mark.svg" width="72" height="72" alt="Dual Agent">
+  <img src="../ui/mark.svg" width="64" height="64" alt="Dual Agent">
   <h1>Dual Agent</h1>
-  <p><strong>Give Codex and Antigravity one task. Keep both native chats and review the result in one place.</strong></p>
+  <p><strong>Two-way collaboration for Codex and Antigravity</strong></p>
+  <p>Pair two chats once. Ask both agents to work together from either native chat.</p>
   <p>
+    <a href="#how-it-works">How it works</a> ·
+    <a href="#features">Features</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
     <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip">Windows ZIP</a> ·
-    <a href="#pair-your-chats">Quick start</a> ·
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/issues">Issues</a> ·
+    <a href="GUIDE.md">Guide (中文)</a> ·
     <a href="../README.md">简体中文</a>
   </p>
-  <p><a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/latest">v4.2.3</a>　·　Windows　·　Python 3.10+　·　<a href="../LICENSE">MIT</a></p>
 </div>
 
-> Work together to find out why Table 2 and Figure 3 have different sample sizes.
+<picture>
+  <source media="(max-width: 600px)" srcset="images/workflow-mobile-en.png">
+  <img src="images/workflow-en.png" width="100%" alt="Pair the chats in the Antigravity sidebar, give instructions from either chat, and receive one reviewed result">
+</picture>
 
-In this example, Codex counts the days in the source data while Antigravity checks the methods and caption. The table covers 120 days. The figure excludes four days with missing readings. Both agents agree on 116 valid days and propose a clearer caption.
+## How it works
 
-![Shared conversation showing the calculation, independent check and proposed caption](images/chat.png)
+1. **Open the panel.** Click **协作中心** (Collaboration Center) directly in the Antigravity left sidebar. Select **新建共享会话** (New shared chat).
+2. **Set up the shared task.** Choose a project, name the shared chat and enter the optional first task. Review the sharing scope and select **创建并自动配对** (Create and pair).
+3. **Continue in either native chat.** Once you see **已配对** (Paired), you can close the panel. If you entered a task, it starts automatically. Otherwise, describe the goal and ask both agents to collaborate in either paired chat. Follow up and receive the result there.
 
-<sub>The screenshot uses a simulated project. The panel is in Chinese.</sub>
+**You can leave the panel closed.** The agents relay updates to each other. Ordinary questions stay with the agent you address.
 
-## Install with an agent
+<details>
+<summary>See the pairing controls in the Chinese interface</summary>
 
-Paste this into a local assistant that can run commands on your Windows machine. Run the installation once for both clients.
+![Pairing options, project selection, first task and confirmation controls](images/pair-controls.png)
+
+If your project is missing, add its folder in Codex Desktop with `Ctrl+O` and click **刷新项目** (Refresh projects) in the panel. To keep both existing chats, select **配对两个已有会话** and confirm the pair.
+
+</details>
+
+## Features
+
+- **Two-way delegation.** The initiating agent coordinates the work. Both agents can split tasks by capability, run independent steps in parallel and review each other’s work. The lead delivers the result.
+- **Shared context.** The plugin syncs visible history, decisions and progress for paired chats. Agents can retrieve updates and checkpoints as needed.
+- **File handoff.** Use one project directory or two. The plugin checks ownership and file versions during handoff to catch conflicts.
+- **User controls.** Open the panel whenever you want to inspect progress, approve a plan, pause, reassign or take over.
+
+## Installation
+
+On Windows, install and sign in to Codex and Antigravity. Make sure `codex`, `agy` and Python 3.10+ are available.
+
+### Install with an agent
+
+Send this once to either agent with permission to run local commands.
 
 ```text
 Install Dual Agent for Codex and Antigravity on this Windows PC.
@@ -32,33 +58,18 @@ Keep my chats, data and other plugins intact. Leave hook trust, pairing and send
 Check both plugin versions and explain how to open the panel and finish any pending steps.
 ```
 
-## Manual installation
+### Manual installation
 
-1. Install both desktop clients and sign in. Make sure `codex`, `agy` and Python 3.10+ with `venv` and SQLite FTS5 are available.
-2. Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256). Compare the SHA-256 from `Get-FileHash` with the checksum. If they match, extract the ZIP and run `Install.cmd`.
-3. Reload both plugins. In Codex, open `/hooks` and review the hooks from `codex-dual-agent@dual-agent-local`. In Antigravity, open **Plugins → 协作中心**. You can also run `Open-Panel.cmd` from the extracted folder.
+Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256). Check the SHA-256 with `Get-FileHash`, extract the verified ZIP and double-click `Install.cmd`.
 
-## Pair your chats
+After either installation method, reload both plugins and review the plugin hooks in Codex with `/hooks`. Keep both clients and plugins available. Open **协作中心** in the Antigravity sidebar.
 
-1. For a new Codex chat, select a project already listed in the desktop sidebar. For a new folder, add it with `Ctrl+O` in Codex, then click **刷新项目** in the panel.
-2. Click **新建共享会话**. Create two new chats, reuse one existing chat, or pair two existing chats. Confirm the folders and the scope of the local archive.
-3. Send a request in either paired chat, or go to **自主协作 → 发起协作**. Check **共同会话** for replies and **自主协作** for task owners, dependencies, and reviews.
+## Data and usage
 
-| Goal | Example |
-| --- | --- |
-| Review a plan first | Work together on import performance. Plan first and wait for my approval. |
-| Divide the work | Split the task and execute directly. Deliver a patch and regression tests. |
-| Request a second opinion | Ask the other agent to review the calculations against the original data. |
+Only confirmed chat pairs sync to the local archive. Passive sync makes no model calls. Chat creation, task delivery and review may use your quota and send relevant content to the configured model providers. Unpairing keeps the archive. Deleting a shared chat leaves native chats and project files intact.
 
-![Task owners, review steps and dependencies](images/autonomy.png)
+[Storage and updates (中文)](GUIDE.md#存储与更新) · [Troubleshooting (中文)](GUIDE.md#本地数据和恢复) · [Development (中文)](DEVELOPMENT.md) · [Changelog (中文)](../CHANGELOG.md) · [Issues](https://github.com/jjin38345-arch/codex-dual-agent/issues)
 
-## Data and controls
+---
 
-- Only approved pairs sync visible history. The shared SQLite archive is local and has no application-level encryption. Model requests may send relevant content to the providers configured in each client.
-- Passive sync makes no model calls. New chats receive an initialization message. Creating chats, assigning tasks and requesting reviews may use your model quota. Delivery depends on the host and its permissions. A queued task can still be waiting for acknowledgment.
-- Unpairing stops collaboration and keeps the shared archive. Deleting a shared conversation leaves native chats and project files intact. The plugin checks versions during file handoff. External edits can still conflict.
-- Use **设置 → 版本与更新** to check for updates. To roll back the last install, run `python -B -X utf8 scripts/deploy.py uninstall` from the extracted folder. The shared archive stays on disk.
-
-[Illustrated guide (中文)](GUIDE.md) · [Development (中文)](DEVELOPMENT.md) · [Changelog (中文)](../CHANGELOG.md) · [Releases](https://github.com/jjin38345-arch/codex-dual-agent/releases)
-
-Dual Agent is an independent project unaffiliated with OpenAI or Google. Thanks to [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) for inspiration on the panel and agent-assisted setup. Dual Agent runs independently.
+Dual Agent is an independent [MIT](../LICENSE) project unaffiliated with OpenAI or Google. Thanks to [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) for inspiration on the panel and agent-assisted setup.

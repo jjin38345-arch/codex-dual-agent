@@ -6,7 +6,7 @@
 
 `core` 是共享的 Python 运行库。`ui` 存放无需编译的面板。`plugins` 包含两个宿主的清单模板及共用技能。`scripts/assemble.py` 绑定安装路径，并将本地 stdio MCP、生命周期钩子、技能和界面装入各自包。构建过程不从用户正在使用的插件目录取文件。
 
-Antigravity 使用 [MCP Apps](https://antigravity.google/docs/mcp-apps/) 的 global 和 aux_pane 入口，配合同一插件的 [Sidecar](https://antigravity.google/docs/sidecars/) 向指定聊天发送通知。应用视图握手后通过同一 MCP 进程取回界面数据。官方侧边栏插件菜单和聊天面板是两种不同入口。宿主没有承诺为每个插件创建单独固定的左栏按钮。
+Antigravity 使用 [MCP Apps](https://antigravity.google/docs/mcp-apps/) 的 global 和 aux_pane 入口，配合同一插件的 [Sidecar](https://antigravity.google/docs/sidecars/) 向指定聊天发送通知。应用视图握手后通过同一 MCP 进程取回界面数据。`global` 在 Antigravity 左侧栏显示为 **协作中心**，点击即可进入。`aux_pane` 在聊天旁显示为 **共同会话**。配对后的原生聊天通过钩子和 MCP 发起任务，日常协作无需保持面板打开。
 
 Codex 适配 [本地插件](https://developers.openai.com/plugins/build/plugins)、[Hooks](https://learn.chatgpt.com/docs/hooks)、[App Server](https://learn.chatgpt.com/docs/app-server) 和 [queue](https://learn.chatgpt.com/docs/developer-commands)。在 Codex CLI 0.177.1 上，构建器使用兼容的 `.codex-plugin/plugin.json` 与 `.mcp.json`，以便本地 stdio 服务能被实际发现。不要同时注册两套钩子。用户必须自行信任钩子。
 
