@@ -41,7 +41,13 @@ def inspect(include_mcp=False):
         pl=rpc(3,"plugin/read",{"pluginName":NAME,"marketplacePath":str(market)})["plugin"]
         out={"enabled":pl["summary"]["enabled"],"mcp":pl["mcpServers"],"hooks":len(records),
              "trust":sorted({str(r.get("trustStatus",r.get("trust"))) for r in records}),
-             "skills":len(pl["skills"]),"version":pl["summary"]["version"]}
+             "skills":len(pl["skills"]),"version":pl["summary"].get("localVersion") or pl["summary"].get("version")}
+        if not out["version"]:
+            listing=subprocess.run(["codex","plugin","list","--marketplace",MARKET,"--json"],
+                                   capture_output=True,text=True,encoding="utf8",timeout=12,**app_args())
+            if listing.returncode==0:
+                installed=json.loads(listing.stdout).get("installed",[])
+                out["version"]=next((p["version"] for p in installed if p["pluginId"]==SLOT),None)
         if include_mcp:
             seen=rpc(4,"mcpServerStatus/list",{})["data"]
             server=next((s for s in seen if s.get("pluginId")==SLOT and s.get("name")=="dual_room"),{})
