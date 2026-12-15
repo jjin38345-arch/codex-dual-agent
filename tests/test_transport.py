@@ -25,7 +25,7 @@ class TransportTest(RoomTest):
             out={r["id"]:r["result"] for r in map(json.loads,result.stdout.splitlines())}
             self.assertEqual(len(out[2]["tools"]),16)
             self.assertFalse(out[3]["isError"])
-            self.assertEqual(out[1]["serverInfo"]["version"],"4.2.3")
+            self.assertEqual(out[1]["serverInfo"]["version"],"4.3.0")
 
     def test_native_and_cli_separation(self):
         app=AppView("agy")
@@ -54,9 +54,10 @@ class TransportTest(RoomTest):
 
     def test_stale_notice_cannot_execute(self):
         t=self.task("agy")
+        self.idle_for_delivery("codex")
         state=deliver(self.lib,self.rid,"codex",send=lambda *a,**kw:("queued","已排队"))
         v=self.act(PANEL,t,"assign",owner="agy")
-        self.assertRaises(Problem,self.call,"codex","room_context",notice=state["id"])
+        self.assertTrue(self.call("codex","room_context",notice=state["id"])["handled"])
         self.assertRaises(Problem,self.act,"codex",t,"submit",text="stale")
         self.assertEqual(v["rev"],t["rev"]+1)
 
@@ -64,6 +65,7 @@ class TransportTest(RoomTest):
         self.task()
         def fake(*args,**kwargs):
             raise subprocess.TimeoutExpired("example",10)
+        self.idle_for_delivery("agy")
         with patch("core.adapters.agentapi",return_value="agentapi"):
             out=deliver(self.lib,self.rid,"agy",sidecar=True,send=lambda *a,**kw:send_native(*a,execute=fake,**kw))
         self.assertEqual("uncertain",out["state"])
@@ -74,6 +76,7 @@ class TransportTest(RoomTest):
         def fake(s,session,notice,**kw):
             handle("codex","UserPromptSubmit",{"session_id":session,"prompt":notice},self.lib)
             return "queued","host returned late"
+        self.idle_for_delivery("codex")
         deliver(self.lib,self.rid,"codex",send=fake)
         self.assertEqual(self.snap()["outbox"][0]["state"],"received")
 

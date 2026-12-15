@@ -10,7 +10,7 @@ from .base import (PANEL, SIDES, Problem, body, dumps, fingerprint, get, need, n
                    put, rows, scalar, token)
 from .context import briefing, checkpoint
 from .delivery import enqueue, valid
-from .files import claim, checked, digest, roots
+from .files import roots
 from .history import evidence_info, sync
 from .store import emit, room_snapshot, search
 from .workflow import control, detail, task_action, COMPLEX
@@ -49,14 +49,25 @@ def send(db, actor, a):
     wake = reason != "update"
     depth, parent = 0,""
     if actor != PANEL and wake:
-        parent = get(db,"parent:"+actor,"")
-        prev = one(db,"SELECT * FROM outbox WHERE id=? AND target=?",parent,actor)
-        if prev and valid(db, prev):
-            depth = prev["depth"] + 1
-            if depth > 2:
-                wake = False
-        if reason == "reply" and (not prev or prev["reason"] == "reply"):
-            wake = False
+        # Only explicit reply chains inherit a hop budget. Independent questions never
+        # inherit the preceding task's receipt, even after a context compaction.
+        supplied=a.get("replyTo")
+        if reason=="reply" or supplied:
+            parent=supplied or get(db,"parent:"+actor+":"+tid,"")
+            prev=one(db,"SELECT * FROM outbox WHERE id=? AND target=? AND task=?",parent,actor,tid)
+            if prev and valid(db,prev) and prev["reason"]!="reply":
+                depth=prev["depth"]+1
+                wake=depth<=2 and not scalar(db,"SELECT 1 FROM outbox WHERE parent=? AND reason='reply' AND state!='expired'",parent)
+            else:
+                wake=False
+        elif reason in ("question","review"):
+            identical=one(db,"SELECT o.id,o.seq,o.state FROM outbox o JOIN events e ON o.seq=e.seq "
+                          "WHERE o.target=? AND o.task=? AND o.rev=? AND o.epoch=? AND o.reason=? AND e.source=? AND e.text=? "
+                          "AND o.state!='expired' AND (o.created>? OR (o.reason='review' AND o.state!='fetched')) "
+                          "ORDER BY o.created DESC LIMIT 1",
+                          target,tid,rev,get(db,"room")["epoch"],reason,actor,text,now()-60)
+            if identical and (not a.get("requestId") or (reason=="review" and identical["state"]!="fetched")):
+                return {"seq":identical["seq"],"notices":[],"state":"synced","duplicate":True}
     seq = emit(db,actor,reason,text,task=tid,detail={"target":target,"notify":wake})
     notices = [enqueue(db,s,seq,reason,task=tid,rev=rev,parent=parent,depth=depth) for s in targets] if wake else []
     return {"seq":seq,"notices":notices,"state":"waiting" if wake else "synced"}
@@ -91,7 +102,7 @@ def profile(db, side, a):
     return info
 
 
-def route(db, folder, actor, name, a):
+def route(db, folder, actor, name, a, conflicts=()):
     if name == "room_context":
         return briefing(db, actor, a)
     if name == "room_search":
@@ -111,12 +122,8 @@ def route(db, folder, actor, name, a):
                 return {**result,"next":next_steps(db,actor,result["id"])[:10]}
         return result
     if name == "room_claim":
-        if a.get("action")=="inspect":
-            rel = a.get("path")
-            root = roots(db)[actor]
-            p = checked(root,rel,get(db,"room")["readonly"])
-            return {"path":rel,"hash":digest(p),"entry":one(db,"SELECT * FROM files WHERE path=?",rel)}
-        return claim(db,folder,actor,a)
+        from .batches import run
+        return run(db,folder,actor,a,conflicts)
     if name == "room_control":
         if a.get("action") == "profile":
             from .agenda import next_steps
@@ -138,6 +145,12 @@ def route(db, folder, actor, name, a):
         row = one(db,"SELECT * FROM outbox WHERE id=?", a.get("notice"))
         need(row and valid(db,row) and row["state"] in ("uncertain","queued","waiting")
              and a.get("confirm") is True and row["reason"]!="smoke", "需要确认旧消息尚未执行")
+        from .delivery import arrived,outstanding
+        prior=outstanding(db,row["target"])
+        if prior:
+            need(prior==row["id"] or scalar(db,"SELECT state FROM outbox WHERE id=?",prior) in ("expired","fetched"),
+                 "请先核对正在投递的原生提醒")
+            arrived(db,row["target"],prior)
         db.execute("UPDATE outbox SET state='waiting',updated=?,after=0,detail='用户要求再次投递' WHERE id=?",
                    (now(),row["id"]))
         return {"notice":row["id"]}
@@ -145,30 +158,30 @@ def route(db, folder, actor, name, a):
 
 
 def operate(lib,rid,actor,name,a):
-    if name=="room_claim" and a.get("action","claim") in ("claim","renew") and actor in SIDES:
-        # Serialize the evidence check across rooms that reference the same project.
+    if name=="room_claim" and actor in SIDES:
+        from .batches import entries,guarded_paths
         from .host import owner
         from .base import home
-        from .files import relative
-        rel=relative(a.get("path"))
+        items=entries(a)
+        conflicts=set()
         with owner(home()/"file-ownership.lock"):
             with lib.connect(rid,False) as db:
-                expected=one(db,"SELECT ref FROM peers WHERE side=?",actor)
-                need(a.get("ref")==expected["ref"],"未配对的客户端")
-                candidate={Path(base)/rel for base in roots(db).values() if base}
-            for item in lib.list():
-                if item["id"]==rid:
-                    continue
-                with lib.connect(item["id"],False) as db:
-                    leases=rows(db,"SELECT path FROM files WHERE state='claimed' AND expires>?",now())
-                    if leases:
-                        paths={Path(base)/entry["path"] for base in roots(db).values() if base for entry in leases}
-                        need(not candidate.intersection(paths),"另一共享会话正在编辑此文件")
-            return execute_op(lib,rid,actor,name,a)
+                need(a.get("ref")==scalar(db,"SELECT ref FROM peers WHERE side=?",actor),"未配对的客户端")
+                candidates=guarded_paths(db,items)
+            if candidates:
+                for item in lib.list():
+                    if item["id"]==rid:
+                        continue
+                    with lib.connect(item["id"],False) as db:
+                        leases=rows(db,"SELECT path FROM files WHERE state='claimed' AND expires>?",now())
+                        bases=[Path(p) for p in roots(db).values() if p]
+                        paths={base/lease["path"] for base in bases for lease in leases}
+                        conflicts.update(k for k,v in candidates.items() if v.intersection(paths))
+            return execute_op(lib,rid,actor,name,a,conflicts)
     return execute_op(lib,rid,actor,name,a)
 
 
-def execute_op(lib, rid, actor, name, a):
+def execute_op(lib, rid, actor, name, a, conflicts=()):
     need(actor in (*SIDES,PANEL), "未知来源")
     is_panel = actor == PANEL
     if name in ("room_context","room_task","room_report","room_send"):
@@ -181,12 +194,21 @@ def execute_op(lib, rid, actor, name, a):
             peer = one(db,"SELECT * FROM peers WHERE side=?",actor)
             if name == "room_context" and a.get("notice"):
                 notice = one(db,"SELECT * FROM outbox WHERE id=? AND target=?",a["notice"],actor)
-                need(notice and notice["state"] in ("sending","queued","received","uncertain") and valid(db,notice),
-                     "通知已提取、过期或不属于这个客户端")
+                need(notice,"通知不属于当前客户端")
+                if not valid(db,notice) or notice["state"] in ("expired","fetched"):
+                    from .delivery import arrived
+                    arrived(db,actor,notice["id"])
+                    return {"state":"noop","next":[],"brief":"","partial":False,"handled":True}
+                need(notice["state"] in ("sending","queued","received","uncertain"),"通知尚未投递")
             else:
                 need(secrets.compare_digest(str(a.get("ref","")).encode(), peer["ref"].encode()),
                      "请在已配对的原会话使用当前插件提示中的 ref")
+            if name=="room_context" and "epoch" in a:
+                need(type(a["epoch"]) is int and a["epoch"]==meta["epoch"],"配对版本已变化，请重新获取当前绑定")
             db.execute("UPDATE peers SET last_seen=? WHERE side=?",(now(),actor))
+            from .presence import observe
+            if meta["state"]=="active":
+                observe(db,actor,"busy","tool")
         readonly = name=="room_search" or (name=="room_control" and a.get("action")=="status")
         recovery = is_panel and name=="room_control" and a.get("action") in ("resume","unbind")
         need(meta["state"]=="active" or (readonly and is_panel)
@@ -203,7 +225,14 @@ def execute_op(lib, rid, actor, name, a):
             if cached:
                 need(sig == cached["digest"],"同一请求编号不能改变内容")
                 return json.loads(cached["value"])
-        result = route(db,lib.path(rid),actor,name,a)
+        if get(db,"pendingEdit") and name=="room_control":
+            need(a.get("action") not in ("unbind","mode"),"已有待应用的配置，请先撤回编辑。")
+        if get(db,"pendingEdit") and name=="room_task":
+            need(a.get("action") not in ("create","collaborate","start","retry","recover","decompose"),
+                 "已有待应用配置，请先完成当前步骤或撤回草稿")
+        if get(db,"pendingEdit") and name=="room_report":
+            need(a.get("action")!="start","请等待配置生效后再开始下一步")
+        result = route(db,lib.path(rid),actor,name,a,conflicts)
         if key:
             db.execute("INSERT INTO requests VALUES(?,?,?)",(key,sig,dumps(result)))
     if name == "room_control" and a.get("action") == "unbind":
@@ -247,6 +276,8 @@ def dispatch(lib, side, name, a, *, host_session=None):
                 if scalar(db,"SELECT 1 FROM outbox WHERE id=? AND target=?",a["notice"],side):
                     rid = item["id"]
                     break
+    if name=="room_context" and a.get("notice") and not rid:
+        return {"state":"noop","handled":True,"brief":"","next":[],"partial":False}
     if host_session:
         need(lib.find(side,host_session)==rid,"仅允许操作当前已配对聊天")
     return operate(lib, rid, side, name, a)
@@ -371,6 +402,7 @@ def configure_roots(lib,rid,a):
             need(not (lib.root.is_relative_to(p) or Path(p).is_relative_to(lib.root)),"项目目录与共享数据须分开")
     with lib.connect(rid) as db:
         meta=get(db,"room")
+        need(not get(db,"pendingEdit"),"请先处理待生效的编辑")
         need(meta["state"]=="active" and meta["epoch"]==a.get("epoch"),"需要刷新活动会话")
         need(not scalar(db,"SELECT 1 FROM tasks WHERE stage NOT IN ('accepted','cancelled') LIMIT 1"),
              "请先完成或取消现有任务")
@@ -379,6 +411,14 @@ def configure_roots(lib,rid,a):
         invalidate(db)
         meta["epoch"]+=1
         meta["readonly"]=zones
+        from .access import levels
+        old=meta.get("access",{})
+        # The legacy directory picker may narrow access but cannot grant more than
+        # the user chose in the permission editor.
+        meta["access"]=levels(allowed,{s:old.get(s,"edit") if allowed[s] else "chat" for s in SIDES})
+        meta["strictFiles"]=True
+        if any(allowed[s]!=scalar(db,"SELECT root FROM peers WHERE side=?",s) for s in SIDES):
+            db.execute("DELETE FROM files WHERE state!='claimed'")
         from .files import relative
         if "handoff" in a:
             need(a["handoff"] in ("selected","local","draft"),"未知交接策略。")
@@ -396,6 +436,9 @@ def configure_roots(lib,rid,a):
 
 
 def panel(lib, name, a):
+    if name in ("editGet","editPreview","editSave","editCancel"):
+        from .editing import edit
+        return edit(lib,name,a)
     rid = a.get("room")
     from .creation import ACTIONS, manage as manage_creation
     if name=="firstTask":
@@ -443,14 +486,14 @@ def panel(lib, name, a):
     if name=="snapshot":
         with lib.connect(rid,False) as db:
             snap = room_snapshot(db)
-            snap["events"] = list(reversed(search(db,{"limit":60, "timeline":True,"length":1400})))
+            snap["events"] = list(reversed(search(db,{"limit":60, "timeline":True,"conversation":True,"length":1400})))
             snap["activity"] = rows(db, "SELECT strftime('%Y-%m-%d',at,'unixepoch','localtime') day,"
                 "cast(strftime('%H',at,'unixepoch','localtime') as integer) hour,source,count(*) n "
                 "FROM events WHERE current=1 AND at>? AND kind NOT IN ('delivery','receipt','pair') "
                 "GROUP BY day,hour,source ORDER BY day,hour", now()-14*86400)
             snap["stats"] = rows(db, "SELECT stage,count(*) n FROM tasks GROUP BY stage")
             snap["latest"] = rows(db, "SELECT seq,at,source,kind,task,substr(text,1,120) text FROM events "
-                "WHERE current=1 AND kind NOT IN ('receipt','delivery','pair') ORDER BY at DESC,seq DESC LIMIT 6")
+                "WHERE current=1 AND kind NOT IN ('receipt','delivery','pair','claim','file') ORDER BY at DESC,seq DESC LIMIT 6")
             return snap
     if name=="sync":
         return {s: sync(lib,rid,s,force=True) for s in SIDES}

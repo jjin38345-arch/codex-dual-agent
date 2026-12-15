@@ -7,7 +7,7 @@
     <a href="#怎么用">使用流程</a> ·
     <a href="#主要功能">主要功能</a> ·
     <a href="#ai-安装">AI 安装</a> ·
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip">下载 Windows 版</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip">下载 Windows 版</a> ·
     <a href="docs/GUIDE.md">图文指南</a> ·
     <a href="docs/README_EN.md">English</a>
   </p>
@@ -40,9 +40,13 @@
 - **双向分工**　从哪端发起，就由哪端牵头。双方可按能力拆分任务、并行执行、交叉复核，最后由牵头方汇总交付。
 - **共享上下文**　同步已配对聊天的可见历史、任务进度和决策。继续工作时按需读取新增内容和检查点。
 - **文件协作**　两端可用同一项目目录，也可分开工作。交接文件时检查编辑权和版本，避免覆盖手动修改。
+- **编辑配对**　从共享会话的 **⋯ → 编辑共享会话** 更换聊天、调整目录或分别设为仅聊天、只读、可编辑。更换聊天时选择如何保留旧记录。
+- **静默协作**　工作中的智能体先从共享待办获取增量。空闲后仍有事项才合并提醒。
 - **随时调整**　需要时再打开协作中心，查看进度、批准方案、暂停、重新分工或接管任务。
 
 ## 安装
+
+已拿到本地安装包时，可直接校验同目录的 `.zip.sha256`，解压后双击 `Install.cmd`。下方 GitHub 下载入口适用于对应版本正式发布后。
 
 适用于 Windows。先安装并登录 Codex 和 Antigravity，确认 `codex`、`agy` 和 Python 3.10+ 可用。
 
@@ -62,7 +66,7 @@
 
 ### 手动安装
 
-下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256)，[校验](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip.sha256)，[校验](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
 
 安装后，重新加载两端插件，在 Codex 的 `/hooks` 中审阅本插件的钩子。协作时请保持两个客户端和插件可用。
 

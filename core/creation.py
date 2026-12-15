@@ -109,7 +109,7 @@ def directory(lib, value, create=False):
     return str(path)
 
 
-def validate_entry(lib, db, side, raw):
+def validate_entry(lib, db, side, raw, replacing=""):
     need(isinstance(raw,dict) and type(raw.get("new")) is bool, "请设置双方的创建方式。")
     result = {"new":raw["new"],"root":str(raw.get("root") or "").strip(),"id":"","verified":False,
               "model":"","title":"","project":""}
@@ -121,7 +121,7 @@ def validate_entry(lib, db, side, raw):
         result["model"] = model
     else:
         uid = lib.resolve(db,side,raw.get("id"))
-        need(not scalar(db,f"SELECT 1 FROM rooms WHERE {side}=? AND active=1",uid),
+        need(not scalar(db,f"SELECT 1 FROM rooms WHERE {side}=? AND active=1 AND id<>?",uid,replacing),
              NAMES[side]+" 聊天已配对，请先解绑或选择其他聊天。")
         result["id"] = uid
     if raw.get("project"):
@@ -141,14 +141,14 @@ def preflight(lib, job):
         if entry["root"]:
             directory(lib,entry["root"])
         if entry["id"]:
-            need(not lib.find(side,entry["id"]),NAMES[side]+" 聊天已在其他共享会话使用。")
+            need(lib.find(side,entry["id"]) in (None,job.get("replace",{}).get("source")),NAMES[side]+" 聊天已在其他共享会话使用。")
     hosts = available(lib)
     for side in SIDES:
         if not hosts[side]:
             return "offline","等待 "+NAMES[side]+" 加载当前版本的插件和创建接口。"
     if (job["codex"]["new"] and not job["codex"].get("projectReady") and not job["codex"]["id"]):
         return "codexProject","准备匹配 Codex 桌面项目。"
-    if job["agy"]["root"]:
+    if job["agy"]["root"] and (job["agy"]["new"] or not job.get("replace")):
         entry = job["agy"]
         project = native.project_at(entry["root"],entry["project"])
         if not project:
@@ -160,11 +160,13 @@ def preflight(lib, job):
     return "ready","两端已连接，准备核对聊天。"
 
 
-def submit(lib, args):
+def submit(lib, args, *, replacement=None):
     key = args.get("requestId")
     need(isinstance(key,str) and re.fullmatch(r"[\w-]{12,90}",key),"缺少有效的创建请求编号。")
     need(args.get("confirm") is True,"请确认本机归档和双向协作。")
     sig = fingerprint(json.dumps({k:v for k,v in args.items() if k not in ("requestId","room","epoch")},sort_keys=True))
+    if replacement:
+        sig=fingerprint(sig+dumps(replacement))
     with database(lib.index) as db:
         setup(db)
         old = one(db,"SELECT * FROM pair_jobs WHERE id=?",key)
@@ -185,8 +187,12 @@ def submit(lib, args):
             values = args.get(name,[])
             need(isinstance(values,list) and len(values)<=100,"请逐行填写相对路径。")
             job[name] = list(dict.fromkeys(relative(v) for v in values))
+        if replacement:
+            job["replace"]=replacement
         for side in SIDES:
-            job[side] = validate_entry(lib,db,side,args.get(side))
+            job[side]=validate_entry(lib,db,side,args.get(side),(replacement or {}).get("source",""))
+        from .access import levels
+        job["access"]=levels({s:job[s]["root"] for s in SIDES},args.get("access"))
         # Recheck every previously selected path before creating *either* folder.
         # If the directory vanished while the dialog was open, "mkdir" never restores it.
         for side in SIDES:
@@ -263,6 +269,7 @@ def manage(lib, name, args):
             job.update(state="desktopProject",checkingProject=False)
         if name=="creationDismiss":
             need(args.get("confirm") is True,"请确认停止此创建请求。")
+            need(not job.get("replace"),"请回到原共享会话，选择撤回编辑。")
             return record(db,{"key":job["key"],"state":"dismissed","detail":"已停止，原生聊天仍保留。"})
         need(name=="creationContinue" and args.get("confirm") is True,"请确认继续创建。")
         side=args.get("side") or job["side"] or "agy"
@@ -281,7 +288,7 @@ def manage(lib, name, args):
         elif args.get("existing"):
             orig = entry["id"]
             entry = validate_entry(lib,db,side,{"new":False,"id":args["existing"],
-                                              "root":args.get("root",entry["root"])})
+                                              "root":args.get("root",entry["root"])},job.get("replace",{}).get("source",""))
             need(not orig or orig==entry["id"] or not job[side]["verified"],"已完成的一端不能替换。")
             db.execute("UPDATE offers SET used=1 WHERE side=? AND session=?",(side,entry["id"]))
             job[side] = entry
@@ -312,6 +319,19 @@ def claim_step(lib, worker):
         state = job["state"]
         if state=="failed" or (state=="working" and job["expires"]>now()):
             continue
+        if job.get("replace") and state!="working":
+            link=job["replace"]
+            with lib.connect(link["source"],False) as src:
+                old=get(src,"room")
+                valid=(old["epoch"]==link["epoch"] and old["state"] in ("active","paused")
+                       and get(src,"pendingEdit",{}).get("key")==job["key"])
+            if not valid:
+                with database(lib.index) as db:
+                    current=lookup(db,job["key"])
+                    if current.get("generation")==job.get("generation") and current["state"]==state:
+                        current.update(state="failed",detail="原配对已暂停或授权变更，请重新编辑或撤回。")
+                        record(db,current)
+                continue
         if state=="ready" and worker=="codex" and (not job["agy"]["verified"] or not job["codex"]["verified"]):
             health=available(lib)
             if not health["agy"] or not health["codex"]:
@@ -396,7 +416,10 @@ def save_progress(lib,job):
 
 def finish(lib,job):
     # A persistent creation key closes the crash window between pairing and job completion.
+    replacement=job.get("replace")
     existing=lib.find("codex",job["codex"]["id"])
+    if replacement and existing==replacement["source"]:
+        existing=None
     if existing:
         with lib.connect(existing,False) as db:
             room=get(db,"room")
@@ -410,15 +433,20 @@ def finish(lib,job):
             need(job[side]["verified"],"请先验证两端聊天。")
             if job[side]["root"]:
                 directory(lib,job[side]["root"])
-        if job["agy"]["root"]:
+        if job["agy"]["root"] and (job["agy"]["new"] or not replacement):
             need(native.project_at(job["agy"]["root"],job["agy"]["project"]),"项目归属已改变。")
         evidence={side:{"new":job[side]["new"],"requestedTitle":job[side]["title"],
                         "model":job[side].get("model",""),"desktopRequested":job[side].get("openChat",False),
                         **job[side]["evidence"]} for side in SIDES}
-        room=lib.pair({**args,"confirm":True}, creation=job["key"], evidence=evidence)
+        args.update(confirm=True,access=job.get("access"))
+        room=lib.pair(args,creation=job["key"],evidence=evidence,prepare=replacement)
+        if replacement:
+            from .editing import switch
+            room=switch(lib,job,room)
+            return {"key":job["key"],"room":room["id"],"state":"complete","detail":job["switchDetail"]}
     rid=job["room"]=room["id"]
     save_progress(lib,job)
-    detail="配对完成，等待任务。"
+    detail=job.get("switchDetail","配对完成，等待任务。")
     if (job["codex"]["new"] and job["codex"].get("openChat") and
             not job["codex"].get("opened") and os.getenv("CDA_OFFLINE")!="1"):
         job["codex"]["opened"]=True
@@ -487,7 +515,7 @@ def step(lib, worker):
 
         if entry["root"]:
             directory(lib,entry["root"])
-        if side=="agy" and entry["root"]:
+        if side=="agy" and entry["root"] and (entry["new"] or not job.get("replace")):
             need(native.project_at(entry["root"],entry["project"]),"项目已变更，请重新选择项目。")
         if side=="codex" and entry.get("new") and entry.get("project") and entry["id"]:
             native.assign_created_thread(entry,job["key"])
@@ -500,7 +528,10 @@ def step(lib, worker):
             create = native.create_agy if side=="agy" else native.create_codex
             entry.update(create(entry,save))
         verify = native.read_agy if side=="agy" else native.read_codex
-        entry["evidence"]=verify(entry)
+        # Existing chats keep their original workspace. A separately configured file
+        # scope must never reparent them or modify the host's working directory.
+        source={**entry,"root":"","project":""} if job.get("replace") and not entry["new"] else entry
+        entry["evidence"]=verify(source)
         if side=="codex" and entry["new"]:
             need(entry.get("project") and entry["evidence"].get("project")==entry["project"],
                  "Codex 项目未核实，请不要重新创建聊天。")
@@ -520,6 +551,9 @@ def run(server):
     while not server.done.wait(1.3):
         try:
             if worker=="codex" or os.getenv("ANTIGRAVITY_LS_ADDRESS"):
+                if worker=="codex":
+                    from .editing import process
+                    process(server.lib)
                 step(server.lib,worker)
         except (OSError,sqlite3.Error,ValueError,subprocess.SubprocessError):
             continue

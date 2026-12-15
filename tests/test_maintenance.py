@@ -9,7 +9,7 @@ import io
 import zipfile
 
 
-def release(v="4.2.4", pre=False, digest="a"*64):
+def release(v="4.3.1", pre=False, digest="a"*64):
     asset=up.asset_name(v)
     return {"tag_name":"v"+v,"prerelease":pre,"assets":[{"name":asset,"size":8192,
             "digest":"sha256:"+digest,"browser_download_url":f"https://github.com/{up.REPO}/releases/download/v{v}/{asset}"}]}
@@ -18,13 +18,13 @@ def release(v="4.2.4", pre=False, digest="a"*64):
 def archive(extra=None):
     content=io.BytesIO()
     with zipfile.ZipFile(content,"w") as out:
-        for path,body in {"VERSION":"4.2.4","scripts/deploy.py":"# fixture",
-                       "plugins/codex/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.4"}),
-                       "plugins/antigravity/plugin.json":dumps({"name":"codex-dual-agent","version":"4.2.4"}),
+        for path,body in {"VERSION":"4.3.1","scripts/deploy.py":"# fixture",
+                       "plugins/codex/plugin.json":dumps({"name":"codex-dual-agent","version":"4.3.1"}),
+                       "plugins/antigravity/plugin.json":dumps({"name":"codex-dual-agent","version":"4.3.1"}),
                         **(extra or {})}.items():
-            out.writestr("codex-dual-agent-4.2.4/"+path,body)
+            out.writestr("codex-dual-agent-4.3.1/"+path,body)
     blob=content.getvalue()
-    return blob,{"size":len(blob),"sha":hashlib.sha256(blob).hexdigest(),"version":"4.2.4"}
+    return blob,{"size":len(blob),"sha":hashlib.sha256(blob).hexdigest(),"version":"4.3.1"}
 
 
 class MaintenanceTest(RoomTest):
@@ -111,12 +111,12 @@ class MaintenanceTest(RoomTest):
 
     def test_release_selection(self):
         stable=release()
-        beta=release("4.3.0-beta.1",True)
+        beta=release("4.4.0-beta.1",True)
         older=release("3.9.9")
         with patch("core.updates.read_public",return_value=dumps([stable,beta,older]).encode()):
-            self.assertEqual(up.check()["candidate"]["version"],"4.2.4")
+            self.assertEqual(up.check()["candidate"]["version"],"4.3.1")
             panel(self.lib,"updatePrefs",{"channel":"beta","autoCheck":False})
-            self.assertEqual(up.check()["candidate"]["version"],"4.3.0-beta.1")
+            self.assertEqual(up.check()["candidate"]["version"],"4.4.0-beta.1")
             self.assertGreater(up.semver("4.2.0"),up.semver("4.2.0-rc.7"))
         with patch("core.updates.read_public",return_value=dumps([older]).encode()):
             self.assertIsNone(up.check()["candidate"])
@@ -148,7 +148,7 @@ class MaintenanceTest(RoomTest):
         blob,meta=archive()
         release_dir=self.base/"releases"
         release_dir.mkdir()
-        name=up.asset_name("4.2.4")
+        name=up.asset_name("4.3.1")
         (release_dir/name).write_bytes(blob)
         (release_dir/(name+".sha256")).write_text(meta["sha"]+"  "+name+"\n",encoding="ascii")
         panel(self.lib,"updatePrefs",{"localDir":str(release_dir)})

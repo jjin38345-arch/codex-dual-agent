@@ -24,6 +24,7 @@ class HistoryTest(RoomTest):
         self.short=folder/"transcript.jsonl"
         self.full=folder/"transcript_full.jsonl"
         self.roll=codex_home()/"sessions"/("rollout-2026-01-01T12-00-00-"+self.ids["codex"]+".jsonl")
+        add(self.roll,{"type":"session_meta","payload":{"id":self.ids["codex"]}})
 
     def sync(self,side="agy",**kw):
         return sync(self.lib,self.rid,side,native=False,**kw)

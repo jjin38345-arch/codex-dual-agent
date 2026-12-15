@@ -120,6 +120,8 @@ def check_handoff(meta,rel):
 
 def claim(db, folder, actor, a):
     need(actor in SIDES, "请通过已授权的客户端登记文件")
+    from .access import allow,access
+    allow(db,actor,write=True)
     tid = a.get("task")
     t = detail(db,tid)
     require_rev(t,a)
@@ -135,6 +137,10 @@ def claim(db, folder, actor, a):
     dirs = roots(db)
     p = checked(dirs[actor], rel, meta["readonly"])
     other_root = dirs[opposite(actor)]
+    if a.get("sync"):
+        allow(db,opposite(actor),write=True)
+    if access(db,opposite(actor))!="edit":
+        other_root=""
     if a.get("sync") and other_root and other_root!=dirs[actor]:
         check_handoff(meta,rel)
     if meta.get("handoff")=="local" or ((meta.get("creation") or meta.get("strictFiles")) and rel not in meta.get("deliverables",[])):
@@ -147,9 +153,29 @@ def claim(db, folder, actor, a):
     locks(p)
     if mirror:
         locks(mirror)
+    if action=="reconcile":
+        need(owned and entry["state"]=="claimed" and entry["base"]==a.get("base"),
+             "移走核对需要原任务、当前授权和领取时的基线")
+        need(entry["base"]!="-" and digest(p)=="-","请确认原文件已经移走")
+        target=a.get("movedTo")
+        if target:
+            target=relative(target)
+            dest=checked(dirs[actor],target)
+            need(digest(dest)==entry["base"],"目标文件与原基线不符，保留编辑权")
+            state="moved"
+            note="已核对移走位置 "+target
+        else:
+            need(a.get("missing") is True and a.get("note"),"请明确确认文件已不存在并填写原授权或核对依据")
+            state="missing"
+            note="已核对原路径缺失 "+body(a["note"],300)
+        vid=version(db,rel,tid,actor,"-",note)
+        db.execute("UPDATE files SET version=?,state=?,expires=0,hash='-',updated=? WHERE path=?",(vid,state,now(),rel))
+        emit(db,actor,"file",rel+" · "+note,task=tid,detail={"category":a.get("category","source")})
+        return {"version":vid,"path":rel,"state":state,"hash":"-","movedTo":target}
     if action in ("claim","renew"):
         need(not active or owned, "已有其他任务持有此文件")
         if active and owned:
+            need(not a.get("base") or entry["base"]==a["base"],"领取基线不一致")
             db.execute("UPDATE files SET expires=? WHERE path=?", (now()+LEASE,rel))
         else:
             need(action == "claim", "租约失效，请重新获取文件状态")
@@ -163,7 +189,7 @@ def claim(db, folder, actor, a):
             vid = version(db,rel,tid,actor,sha,"开始编辑")
             db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                        (rel,tid,actor,meta["epoch"],t["rev"],sha,other,now()+LEASE,vid,"claimed",sha,now()))
-            emit(db,actor,"claim","已领取文件 " + rel,task=tid)
+            emit(db,actor,"claim","已领取文件 " + rel,task=tid,detail={"category":a.get("category","source")})
         ret = one(db, "SELECT * FROM files WHERE path=?",rel)
         ret["requireDraft"] = meta.get("handoff")=="draft" or p.suffix.lower() in OFFICE
         ret["draft"] = str(draft_path(dirs[actor],meta["id"],actor,rel))
@@ -198,7 +224,7 @@ def claim(db, folder, actor, a):
     vid = version(db,rel,tid,actor,sha,note)
     db.execute("UPDATE files SET version=?,state=?,expires=0,hash=?,updated=? WHERE path=?",
                (vid,state,sha,now(),rel))
-    emit(db,actor,"file",f"{rel} · {note} · {sha}",task=tid)
+    emit(db,actor,"file",f"{rel} · {note} · {sha}",task=tid,detail={"category":a.get("category","source")})
     return {"version":vid, "path":rel, "hash":sha, "state":state}
 
 
@@ -211,6 +237,8 @@ def draft_path(root,rid,side,rel):
 def guard_write(db, actor, filenames, cwd):
     """Gate declared editor paths. Shell tools cannot be fully mediated by native hooks."""
     meta = get(db,"room")
+    from .access import allow
+    allow(db,actor,write=True)
     base = roots(db).get(actor)
     need(meta["state"] == "active" and base, "此房间只允许会话协作，或已暂停")
     for name in filenames:

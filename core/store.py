@@ -43,6 +43,8 @@ def current_seq(db):
 def search(db, args):
     query = str(args.get("query") or "").strip()[:500]
     terms, params = [], []
+    if args.get("conversation"):
+        terms.append("kind NOT IN ('claim','file','receipt','delivery')")
     if not args.get("versions"):
         terms.append("current=1")
     if query and len(query) >= 3 and get(db, "fts") and not args.get("versions"):
@@ -76,10 +78,18 @@ def search(db, args):
 
 def room_snapshot(db):
     meta = get(db, "room")
+    from .access import grants
     meta["seq"] = current_seq(db)
+    meta["access"]=grants(db)
+    change=get(db,"pendingEdit",{})
+    if change:
+        meta["editPending"]={key:change.get(key) for key in ("key","replace","state","detail","updated")}
     meta["peers"] = rows(db, "SELECT side,session,root,synced,read_seq,last_seen,model,profile,"
                          "last_sync,adapter,problem,gaps,hook_seen,hook_seq FROM peers ORDER BY side")
     for peer in meta["peers"]:
+        side=peer["side"]
+        peer.update(volumes=get(db,side+":volumes",{}),lastVisible=get(db,side+":lastVisible",0),
+                    pendingContext=get(db,"context:"+side,{}).get("count",0))
         for key in ("profile", "gaps"):
             peer[key] = json.loads(peer[key])
     meta["tasks"] = rows(db, "SELECT * FROM tasks ORDER BY updated DESC LIMIT 150")
@@ -89,6 +99,16 @@ def room_snapshot(db):
     meta["versions"] = rows(db, "SELECT * FROM versions ORDER BY id DESC LIMIT 100")
     meta["outbox"] = rows(db, "SELECT id,target,task,reason,state,detail,created,updated,tries,seq "
                           "FROM outbox ORDER BY updated DESC LIMIT 80")
+    for note in meta["outbox"]:
+        note["displayState"]=note["state"]
+        if note["state"]=="waiting":
+            note["displayState"]="merged" if "合并" in note["detail"] else "registered"
+        if note["state"]=="queued":
+            note["displayState"]="notified"
+        if note["state"]=="fetched" and note["task"]:
+            stage=scalar(db,"SELECT stage FROM tasks WHERE id=?",note["task"])
+            if stage in ("running","accepted","cancelled"):
+                note["taskState"]=stage
     meta["evidence"] = rows(db, "SELECT id,source,origin,size,hash,kind FROM evidence LIMIT 100")
     meta["fts"] = get(db, "fts")
     return meta
@@ -178,7 +198,7 @@ class Library:
         with database(self.index, write=False) as db:
             return {s: self.resolve(db, s, args.get(s)) for s in SIDES}
 
-    def pair(self, args, *, creation="", evidence=None):
+    def pair(self, args, *, creation="", evidence=None, prepare=None):
         # Only a local, deliberate panel/CLI action can approve pairing.
         need(args.get("confirm") is True, "配对前请确认双方会话和本地归档范围")
         ids = self.preview(args)
@@ -200,22 +220,33 @@ class Library:
         paths = args.get("deliverables",[])
         need(isinstance(paths,list) and len(paths)<=100,"请逐行填写允许交接的文件。")
         paths = [relative(x) for x in paths]
+        from .access import levels
+        permissions=levels(roots,args.get("access"))
         with database(self.index) as idx:
+            if prepare:
+                need(scalar(idx,"SELECT 1 FROM rooms WHERE id=? AND active=1",prepare["source"]),"原配对已变化")
             for s in SIDES:
                 need(self.resolve(idx, s, args.get(s)) == ids[s], "配对码已更新")
-                need(not scalar(idx, f"SELECT id FROM rooms WHERE {s}=? AND active=1", ids[s]),
+                need(not scalar(idx, f"SELECT id FROM rooms WHERE {s}=? AND active=1 AND id<>?", ids[s],prepare["source"] if prepare else ""),
                      "该聊天已绑定，请先打开已有房间或解绑")
                 idx.execute("UPDATE offers SET used=1 WHERE side=? AND session=?", (s, ids[s]))
-            rid = token()
+            rid = prepare["dest"] if prepare else token()
             path = self.path(rid)
             for sub in ("artifacts", "checkpoints", "exports"):
                 (path / sub).mkdir(parents=True, exist_ok=True)
             meta = {"id": rid, "name": name, "mode": mode, "state": "active", "epoch": 1,
                     "created": now(), "lead": lead, "readonly": readonly, "schema": 4,
                     "handoff":handoff, "deliverables":paths, "creation":creation, "native":evidence or {},
-                    "strictFiles":bool(creation or args.get("strictFiles"))}
+                    "access":permissions,"strictFiles":bool(creation or args.get("strictFiles"))}
+            if prepare:
+                meta["state"]="staged"
             with database(path / "conversation.db") as db:
                 schema(db, ROOM)
+                previous=get(db,"room")
+                if previous:
+                    need(prepare and previous.get("creation")==creation and previous["state"]=="staged"
+                         and dict(db.execute("SELECT side,session FROM peers"))==ids,"临时配对不可复用")
+                    return previous
                 try:
                     db.execute("CREATE VIRTUAL TABLE search_index USING fts5(text,tokenize='trigram')")
                     put(db, "fts", True)
@@ -226,7 +257,8 @@ class Library:
                     db.execute("INSERT INTO peers(side,session,root,ref) VALUES(?,?,?,?)",
                                (s, ids[s], roots[s], "cda4_" + token(18)))
                 emit(db, "panel", "pair", "已确认两端聊天，本地历史仅供参考。")
-            idx.execute("INSERT INTO rooms VALUES(?,?,?,?,?,1)", (rid, name, *ids.values(), meta["created"]))
+            if not prepare:
+                idx.execute("INSERT INTO rooms VALUES(?,?,?,?,?,1)", (rid, name, *ids.values(), meta["created"]))
         return meta
 
     def retire(self, rid):

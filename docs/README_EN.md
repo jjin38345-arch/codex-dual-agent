@@ -7,7 +7,7 @@
     <a href="#how-it-works">How it works</a> ·
     <a href="#features">Features</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip">Windows ZIP</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip">Windows ZIP</a> ·
     <a href="GUIDE.md">Guide (中文)</a> ·
     <a href="../README.md">简体中文</a>
   </p>
@@ -40,9 +40,13 @@ If your project is missing, add its folder in Codex Desktop with `Ctrl+O` and cl
 - **Two-way delegation.** The initiating agent coordinates the work. Both agents can split tasks by capability, run independent steps in parallel and review each other’s work. The lead delivers the result.
 - **Shared context.** The plugin syncs visible history, decisions and progress for paired chats. Agents can retrieve updates and checkpoints as needed.
 - **File handoff.** Use one project directory or two. The plugin checks ownership and file versions during handoff to catch conflicts.
+- **Edit a pair.** Use the shared chat menu to switch chats, edit directories, or set chat-only, read-only and edit permissions separately. When replacing chats, choose whether to archive or delete the old shared record.
+- **Quiet delivery.** Each agent can check incoming work in its current turn. Only outstanding work needs a notification after the agent becomes idle.
 - **User controls.** Open the panel whenever you want to inspect progress, approve a plan, pause, reassign or take over.
 
 ## Installation
+
+For a local release bundle, verify its adjacent checksum and run `Install.cmd` after extraction. Versioned GitHub links become available at publication.
 
 On Windows, install and sign in to Codex and Antigravity. Make sure `codex`, `agy` and Python 3.10+ are available.
 
@@ -60,7 +64,7 @@ Check both plugin versions and explain how to open the panel and finish any pend
 
 ### Manual installation
 
-Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.2.3/codex-dual-agent-4.2.3-windows.zip.sha256). Check the SHA-256 with `Get-FileHash`, extract the verified ZIP and double-click `Install.cmd`.
+Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.0/codex-dual-agent-4.3.0-windows.zip.sha256). Check the SHA-256 with `Get-FileHash`, extract the verified ZIP and double-click `Install.cmd`.
 
 After either installation method, reload both plugins and review the plugin hooks in Codex with `/hooks`. Keep both clients and plugins available. Open **协作中心** in the Antigravity sidebar.
 

@@ -20,10 +20,10 @@ from core.updates import asset_name,extract_release
 ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gitattributes install.ps1 "
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
-    "core":"__init__ __main__ adapters appview base context creation native desktop agenda intent delivery doctor files history hooks host legacy "
-           "maintenance mcp schema service spaces store updates workflow",
+    "core":"__init__ __main__ access batches adapters appview base context creation native desktop agenda intent delivery doctor editing files history hooks host legacy "
+           "maintenance mcp presence schema service spaces store updates upgrade workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
@@ -60,6 +60,7 @@ docs/images/overview.png
 docs/images/sidebar.png
 docs/images/pairing.png
 docs/images/creation.png
+docs/images/editing.png
 docs/images/existing.png
 docs/images/autonomy.png
 docs/images/drawer.png

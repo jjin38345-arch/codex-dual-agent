@@ -55,7 +55,7 @@ def busy(lib):
         return "正在创建配对会话"
     for item in lib.list():
         with lib.connect(item["id"],False) as db:
-            if scalar(db,"SELECT 1 FROM tasks WHERE stage='running' LIMIT 1") or scalar(
+            if get(db,"pendingEdit") or scalar(db,"SELECT 1 FROM tasks WHERE stage='running' LIMIT 1") or scalar(
                 db,"SELECT 1 FROM files WHERE state='claimed' AND expires>? LIMIT 1",now()) or scalar(
                 db,"SELECT 1 FROM outbox WHERE state='sending' LIMIT 1"):
                 return item["name"]

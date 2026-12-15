@@ -21,6 +21,8 @@ def accept(db, side, ref, *, receipt=False):
     meta = get(db, "room")
     if not row or meta["state"] != "active" or row["epoch"] != meta["epoch"]:
         return False
+    from .delivery import arrived
+    arrived(db,side,ref)
     if row["task"] and scalar(db, "SELECT rev FROM tasks WHERE id=?", row["task"]) != row["rev"]:
         return False
     if row["state"] in ("sending", "queued", "uncertain"):
@@ -30,22 +32,32 @@ def accept(db, side, ref, *, receipt=False):
     return row["state"] not in ("expired", "waiting")
 
 
-def ingest(db, side, record, *, full=True, via="log", partial=False):
+def ingest(db, side, record, *, full=True, via="log", partial=False, archive=False):
     if not record:
         return
     role, text, origin, at = record
     if not text:
         return
-    marker = _MARKER.search(text)
+    marker = _MARKER.match(text.lstrip())
     if marker and role == "user":
-        accept(db, side, marker[1])
+        if not archive:
+            accept(db, side, marker[1])
         return
     if text.lstrip().startswith(("[CDA4-CONTEXT]", "[CDA4:")):
         return
     if role == "user" and re.match(r"\s*\[TASK-ID:", text, re.I):
         role = "legacy"
+    previous = one(db,"SELECT seq,at,text,detail FROM events WHERE source=? AND origin=? AND current=1",side,origin)
+    if previous and side=="codex":
+        prior=json.loads(previous["detail"])
+        if prior.get("via")=="App Server" and via=="rollout" and previous["text"]==scrub(text):
+            db.execute("UPDATE events SET at=?,detail=? WHERE seq=?",
+                       (at,dumps({**prior,"via":"rollout"}),previous["seq"]))
+        # Older exports of an already edited message must not supersede the newer revision.
+        if via in ("App Server","rollout") and prior.get("via")=="rollout" and at<previous["at"]:
+            return
     emit(db, side, role, text, origin=origin, at=at,
-         detail={"full": full, "via": via, "partial": partial})
+         detail={"full": full, "via": via, "partial": partial, "archive":archive})
 
 
 def evidence(db, path, row):
@@ -80,16 +92,26 @@ def marker(f, offset):
     return hashlib.sha256(f.read(min(offset, 256))).hexdigest()
 
 
-def scan(db, side, path, profile):
+def scan(db, side, path, profile, *, archive=False, activity=None):
     is_agy = side == "agy"
     full = not is_agy or path.name == "transcript_full.jsonl"
     old = one(db, "SELECT * FROM cursors WHERE path=?", str(path))
     pos, count, last, gaps = 0, 0, -1, []
+    need(path.resolve()==path and path.stat().st_nlink==1,"日志位置发生变化")
     with path.open("rb") as f:
+        if not is_agy:
+            try:
+                header=json.loads(f.readline(4*1024*1024))
+            except (ValueError, UnicodeError):
+                raise Problem("日志开头不完整")
+            session=scalar(db,"SELECT session FROM peers WHERE side='codex'")
+            need(isinstance(header,dict) and header.get("type")=="session_meta"
+                 and (header.get("payload") or {}).get("id")==session,"日志会话编号不匹配")
         if old and old["offset"] <= path.stat().st_size and marker(f, old["offset"]) == old["mark"]:
             pos, count, last = old["offset"], old["line"], old["last_step"]
             gaps = json.loads(old["gaps"])
         f.seek(pos)
+        history_only = archive or pos==0
         while True:
             raw = f.readline()
             if not raw:
@@ -121,14 +143,14 @@ def scan(db, side, path, profile):
                 if row.get("model"):
                     profile["model"] = str(row["model"])[:140]
                 partial = "content" in (row.get("truncated_fields") or [])
-                if row.get("type")=="SYSTEM_MESSAGE":
+                if not history_only and row.get("type")=="SYSTEM_MESSAGE":
                     # Native agentapi posts the notification as a system event. Keep only
                     # the known receipt ID; never archive or expose that event's content.
                     match=_MARKER.search(str(row.get("content","")))
                     if match:
                         accept(db,"agy",match[1])
                 ingest(db, side, adapters.agy_record(row, count), full=full and not partial, partial=partial,
-                       via=path.name)
+                       via=path.name,archive=history_only)
                 evidence(db, path, row)
             else:
                 if row.get("type") == "session_meta":
@@ -138,7 +160,13 @@ def scan(db, side, path, profile):
                     p = row.get("payload", {})
                     profile.update({"model": p.get("model"), "policy": p.get("sandbox_policy"),
                                     "effort": p.get("effort")})
-                ingest(db, side, adapters.codex_record(row, count), via="rollout")
+                if activity is not None and row.get("type")=="event_msg":
+                    typ=(row.get("payload") or {}).get("type")
+                    if typ in ("task_started","task_complete","turn_aborted") and row.get("timestamp"):
+                        at=timestamp(row["timestamp"])
+                        if activity.get("at",0)<at:
+                            activity.update(at=at,state="busy" if typ=="task_started" else "idle")
+                ingest(db,side,adapters.codex_record(row,count),via="rollout",archive=history_only)
         db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?,?,?,?,?)",
                    (str(path), pos, marker(f, pos), count, last, dumps(gaps)))
     return gaps
@@ -153,7 +181,7 @@ def import_pages(db, pages):
                 step += 1
                 when = item.get("createdAt") or turn.get("startedAt") or turn.get("completedAt")
                 ingest(db, "codex", adapters.visible_item(item, when, f"{turn.get('id', step)}-{i}", turn.get("id")),
-                       via="App Server")
+                       via="App Server",archive=True)
         cursor = page.get("backwardsCursor") or cursor
     if cursor:
         put(db, "api_cursor", cursor)
@@ -163,7 +191,7 @@ def file_signature(paths):
     return [[str(p), p.stat().st_size, p.stat().st_mtime_ns] for p in paths]
 
 
-def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
+def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=False):
     """Network-free. RPC runs outside transactions and only on initial attach / explicit refresh."""
     lock = _LOCKS.setdefault((rid, side), threading.Lock())
     if not lock.acquire(blocking=False):
@@ -171,7 +199,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
     try:
         with lib.connect(rid, False) as db:
             room = get(db, "room")
-            if room["state"] != "active":
+            if room["state"] != "active" and not (archive and room["state"]=="staged"):
                 return {"state": room["state"]}
             peer = one(db, "SELECT * FROM peers WHERE side=?", side)
             paths = [Path(p) for p in get(db, side + ":paths", [])]
@@ -179,12 +207,14 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
             signature = get(db, side + ":sig", [])
             cursor = get(db, "api_cursor")
             api_at = get(db, "api_at", 0)
-        discovered = force or now() - last_discovery > 60 or not all(p.is_file() for p in paths)
+            upgrade = not get(db,side+":volumes",False)
+            previous = get(db,"api_signature",[])
+        discovered = force or upgrade or now() - last_discovery > 30 or not all(p.is_file() for p in paths)
         if discovered:
             paths = adapters.history_paths(side, peer["session"])
         sig = file_signature(paths)
         use_api = side == "codex" and native and not from_hook and (
-            force or not api_at or (not paths and now() - api_at > 30))
+            force or not api_at or ((not paths or previous!=sig) and now()-api_at>120))
         if not force and sig == signature and not discovered and not use_api:
             return {"unchanged": True}
         pages, fallback = [], ""
@@ -196,7 +226,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
                 fallback = "官方读取接口未就绪，已切换至本地记录" if paths else "官方读取接口未就绪"
         with lib.connect(rid) as db:
             fresh = get(db, "room")
-            if fresh["state"] != "active" or fresh["epoch"] != room["epoch"]:
+            if fresh["state"] != room["state"] or fresh["epoch"] != room["epoch"]:
                 return {"state": fresh["state"]}
             if discovered:
                 put(db, side + ":discover", now())
@@ -204,24 +234,52 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
             if use_api:
                 put(db, "api_at", now())
                 put(db, "api_fallback", fallback)
+                put(db, "api_signature",sig if not fallback else [])
             before = current_seq(db)
             profile = {}
             if pages:
                 import_pages(db, pages)
             gaps = []
-            for idx, p in enumerate(paths):
-                missing = scan(db, side, p, profile)
+            verified=0
+            activity={}
+            for idx,p in enumerate(paths):
+                db.execute("SAVEPOINT volume")
+                try:
+                    volume={}
+                    events={}
+                    missing=scan(db,side,p,volume,archive=archive or upgrade,activity=events)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                    db.execute("ROLLBACK TO volume")
+                    db.execute("RELEASE volume")
+                    if len(paths)==1 and isinstance(exc,Problem):
+                        raise
+                    gaps.append(f"分卷 {idx+1} 无法核验，已跳过")
+                    continue
+                db.execute("RELEASE volume")
+                verified+=1
+                profile.update(volume)
+                if events.get("at",0)>activity.get("at",0):
+                    activity=events
                 if idx == 0 or side == "codex":
                     gaps.extend(missing)
-            if profile.get("model"):
+            put(db,side+":volumes",{"found":len(paths),"verified":verified})
+            if activity:
+                if activity["at"]>=get(db,"observed:"+side,{}).get("at",0):
+                    put(db,"observed:"+side,activity)
+                if not archive and not upgrade:
+                    from .presence import observe
+                    observe(db,side,activity["state"],"rollout",activity["at"])
+            if profile.get("model") and not archive and not (upgrade and peer["model"]):
                 prev = json.loads(peer["profile"])
                 info = adapters.model_profile(side, profile["model"], profile.get("effort"), profile.get("policy"), prev)
                 db.execute("UPDATE peers SET profile=?,model=? WHERE side=?",
                            (dumps(info), profile["model"], side))
-            put(db, side + ":sig", sig)
+            put(db, side + ":sig", sig if verified==len(paths) else [])
             adapter = ("完整日志 + 增量" if any(p.name == "transcript_full.jsonl" for p in paths) else "短日志") if side == "agy" else (
                 "本地 rollout" if get(db,"api_fallback") or not get(db,"api_at") else "App Server + 本地增量")
             problem = get(db, "api_fallback", "") if side == "codex" else ""
+            if paths and verified<len(paths):
+                problem="部分日志尚未核验，已保留原记录"
             if not paths and not pages:
                 problem = "未找到可读的已配对聊天，等待客户端"
                 adapter = "等待连接"
@@ -232,6 +290,8 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False):
                     gaps.append(f"{partial} 条正文仍被截断")
             count = scalar(db, "SELECT count(*) FROM events WHERE source=? AND current=1 AND "
                            "kind IN ('user','assistant','legacy')", side)
+            latest=scalar(db,"SELECT MAX(at) FROM events WHERE current=1 AND source=? AND kind IN ('user','assistant')",side)
+            put(db,side+":lastVisible",latest or 0)
             db.execute("UPDATE peers SET synced=?,last_sync=?,adapter=?,problem=?,gaps=? WHERE side=?",
                        (count, now(), adapter, problem, dumps(gaps), side))
             return {"count": count, "added": current_seq(db)-before, "gaps": gaps, "adapter": adapter,

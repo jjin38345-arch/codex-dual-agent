@@ -87,6 +87,7 @@ class WorkflowTest(RoomTest):
         t=self.task("agy")
         def mock(cmd,**kw):
             return subprocess.CompletedProcess(cmd,0,"","Warning: message was queued, but could not resume thread")
+        self.idle_for_delivery("codex")
         with patch("core.adapters.codex_exe",return_value="codex"):
             v=deliver(self.lib,self.rid,"codex",send=lambda *a,**kw:send_native(*a,execute=mock,**kw))
         self.assertEqual("queued",v["state"])
@@ -94,7 +95,7 @@ class WorkflowTest(RoomTest):
         ctx=dispatch(self.lib,"codex","room_context",{"notice":v["id"]})
         self.assertIn(t["id"],ctx["brief"])
         self.assertEqual("fetched",self.snap()["outbox"][0]["state"])
-        self.assertRaises(Problem,dispatch,self.lib,"codex","room_context",{"notice":v["id"]})
+        self.assertEqual(dispatch(self.lib,"codex","room_context",{"notice":v["id"]})["state"],"noop")
 
     def test_pause_revokes(self):
         self.task()
@@ -124,6 +125,7 @@ class WorkflowTest(RoomTest):
             result=self.call(actor,"room_send",to=target,text="请求",reason="question")
             if actor=="agy" and not result["notices"]:
                 break
+            self.idle_for_delivery(target)
             v=deliver(self.lib,self.rid,target,sidecar=True,send=lambda *a,**k:("queued","已排队"))
             self.call(target,"room_context",notice=v["id"])
         self.assertEqual("synced",result["state"])

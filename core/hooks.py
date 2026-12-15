@@ -8,6 +8,7 @@ import uuid
 from .adapters import model_profile
 from .base import Problem, data_root, dumps, get, need, now, one, put, scalar
 from .context import checkpoint, hint
+from .presence import observe
 from .files import guard_after, guard_write
 from .history import _MARKER, sync
 from .store import Library
@@ -66,18 +67,31 @@ def handle(side, event, payload, lib=None):
         # A paused pairing or a chat-only room never owns native editor events.
         if get(db,"room")["state"]!="active":
             return {}
-        if event in ("PreToolUse","PostToolUse") and not scalar(db,"SELECT root FROM peers WHERE side=?",side):
-            return {}
+        from .access import access
+        track=access(db,side)!="chat"
     if event in ("PreToolUse","PostToolUse"):
-        paths = edits(side,payload)
+        paths = edits(side,payload) if track else []
+        if event=="PostToolUse":
+            with lib.connect(rid) as db:
+                if get(db,"room")["state"]!="active":
+                    return {}
+                observe(db,side,"busy","tool")
+                if paths:
+                    guard_after(db,side,paths,payload.get("cwd"))
+                latest=scalar(db,"SELECT max(seq) FROM outbox WHERE target=? AND state IN "
+                              "('waiting','queued','received','sending','uncertain')",side)
+                if latest and latest>get(db,"hinted:"+side,0):
+                    put(db,"hinted:"+side,latest)
+                    extra="共享会话有新的待办。本轮下一次交接前调用 room_context，合并处理即可，不重复派单。"
+                    if side=="codex":
+                        return {"hookSpecificOutput":{"hookEventName":event,"additionalContext":extra}}
+                    return {"injectSteps":[{"systemMessage":{"systemMessage":extra}}]}
+                return {}
         if not paths:
             return {}
         try:
-            with lib.connect(rid,write=event=="PostToolUse") as db:
-                if event=="PreToolUse":
-                    guard_write(db,side,paths,payload.get("cwd"))
-                else:
-                    guard_after(db,side,paths,payload.get("cwd"))
+            with lib.connect(rid,False) as db:
+                guard_write(db,side,paths,payload.get("cwd"))
         except (Problem,OSError) as exc:
             if event=="PreToolUse":
                 return deny(side,str(exc) if isinstance(exc,Problem) else "无法验证文件所有权")
@@ -85,6 +99,11 @@ def handle(side, event, payload, lib=None):
     if event in ("Stop","Interrupt","PreCompact","PostCompact","SessionEnd"):
         if event not in ("SessionEnd","Interrupt"):
             sync(lib,rid,side,native=False,from_hook=True)
+        if event in ("Stop","Interrupt","SessionEnd"):
+            with lib.connect(rid) as db:
+                if get(db,"room")["state"]=="active":
+                    still=payload.get("continuationActive") or payload.get("fullyIdle") is False
+                    observe(db,side,"busy" if still else "idle","hook")
         if event in ("Interrupt","PreCompact","PostCompact"):
             with lib.connect(rid) as db:
                 put(db,"recover:"+side,True)
@@ -94,13 +113,15 @@ def handle(side, event, payload, lib=None):
     if event not in ("SessionStart","PreInvocation","UserPromptSubmit"):
         return {}
     message = payload.get("lastUserInput" if side=="agy" else "prompt") or ""
-    marker = _MARKER.search(message)
+    marker = _MARKER.match(message.lstrip())
     notice = marker[1] if marker else ""
     model = str(payload.get("modelName") or payload.get("model") or "")[:140]
     reset = event=="SessionStart"
     with lib.connect(rid) as db:
         if get(db,"room")["state"] != "active":
             return {}
+        if event in ("UserPromptSubmit","PreInvocation"):
+            observe(db,side,"busy","hook")
         peer = one(db,"SELECT * FROM peers WHERE side=?",side)
         changed = bool(model and model != peer["model"])
         if side=="agy":
@@ -114,6 +135,9 @@ def handle(side, event, payload, lib=None):
         if model and (changed or reset or now()-peer["hook_seen"]>300):
             caps = model_profile(side,model,payload.get("effort"),base=json.loads(peer["profile"]))
             db.execute("UPDATE peers SET model=?,profile=? WHERE side=?",(model,dumps(caps),side))
+        if notice:
+            from .delivery import arrived
+            arrived(db,side,notice)
         if notice and scalar(db,"SELECT reason FROM outbox WHERE id=? AND target=?",notice,side) == "smoke":
             from .history import accept
             accept(db,side,notice)

@@ -98,10 +98,11 @@ def history_paths(side, session):
         candidates = [root / "transcript_full.jsonl", root / "transcript.jsonl"]
     else:
         root = codex_home() / "sessions"
-        candidates = sorted(root.rglob("*" + session + ".jsonl")) if root.is_dir() else []
-    return [p for p in candidates if p.is_file() and p.resolve() == p.absolute() and
+        candidates = sorted(root.rglob("*" + session + "*.jsonl")) if root.is_dir() else []
+    return [p for p in candidates if p.is_file() and p.resolve() == p.absolute() and p.stat().st_nlink == 1 and
             (side == "agy" or p.name in (session + ".jsonl", "rollout-" + session + ".jsonl")
-             or re.fullmatch("rollout-[0-9T:-]+-" + session + r"\.jsonl", p.name))]
+             or re.fullmatch(r"rollout-(?:[0-9T:-]+-)?" + session +
+                             r"(?:_[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})?\.jsonl", p.name))]
 
 
 def model_profile(side, model, effort=None, policy=None, base=None):
@@ -145,7 +146,7 @@ def visible_item(item, when, index, turn=None):
     if role == "user" and re.match(r"\s*(?:# AGENTS.md instructions|<environment_context>|"
                                    r"<INSTRUCTIONS>|<permissions instructions>|<user_instructions>|"
                                    r"<subagent_notification>|<turn_aborted>|<collaboration_mode>|"
-                                   r"<system-reminder>|<developer_instructions>)", text, re.I):
+                                   r"<system-reminder>|<developer_instructions>|<external_codex_apps_|<app-context>|<skills_instructions>)", text, re.I):
         return
     if not text and any(isinstance(p, dict) and "image" in p.get("type","").lower() for p in parts):
         text = "〔图片附件，原件保留在客户端〕"

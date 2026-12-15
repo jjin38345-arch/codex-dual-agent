@@ -30,3 +30,12 @@ description: 仅在用户明确要求新建配对或跨端协作、已配对聊�
 - 用 progress 记录检查点，用 support 请求支援。明确失败或能力不足时用 block 说明 cause、未解决问题、进度和版本。等待消息不属于失败。交接后立刻停止旧版写入。遇到外部改动保留双方版本。room_send 的 update 仅归档，question 与 reply 用于必要的追问，不转发通知。
 - 执行方用 submit 填 text 和 verification，后者只列原始证据、文件版本、复现方法。复核方先独立核查，用 assess 提交自己的 text 和 verification，再比较返回的 result。给出具体问题、修正核验与依据后用 accept 或 rework，两者均传 text 和 verification。最多自动返工两次，再有重大分歧交用户处理。
 - 全部前置步骤通过后，牵头方领取整合步骤，核对交付物和遗留项，提交统一成果供另一端复核。主任务通过后，牵头方将结果、位置和仍未核实的限制一次交付给用户。用户暂停时立即 room_control pause，恢复、解绑和删除在面板完成。
+
+## 静默协作与工作区
+
+- 每个原生聊天在协作中心配对一次。要更换对端或范围，提示用户从会话菜单编辑。已有配对只在用户确认后更换，旧记录处理只由用户决定。仅聊天、只读、可编辑分别限制本端权限。不要改动客户端原生授权，不代替用户审批。
+- 在当前回合继续工作。工作中收到待办提示时，在下次相关操作前读取 room_context，合并处理 notices 和 next。返回 handled 或 state=noop 时直接结束，不再调用其他工具、重复总结、转发通知或投递。没有新信息无需循环查询、重复催促或发回执。
+- partial 表示仍有待续读条目。按需要传 page=nextPage 续读，或按 continuations 中的 seq 和 offset 检索。archivedThrough 是归档上限，through 是已连续提供的位置。独立问题使用新的 requestId，答复时传对应的 replyTo 通知号，不把上一任务的回复当作新问题。
+- 多文件操作优先 room_claim 的 action=batch，传同一 task、rev、epoch 和 items。每项包含明确的相对 path、action 和所需基线或哈希，每批最多 100 个。不同类别可标注 source、generated 或 archive。仅重试失败项，留意当前授权和交接清单。服务按活动状态维护有效租约。
+- 已经移动的文件用 reconcile 传原 base 和 movedTo。用户已批准删除且文件确实缺失时传 missing=true 和核对依据 note。两者只核对状态，不能据此发起移动或删除。借助服务返回的阻塞清单完成交接。
+- 继续指定阶段时传本次的任务号或阶段描述，核对检查点与前一阶段验收。单步骤整合的交付、验收依据和文件没有变化时沿用原文，复用成功后不额外要求对方重审。

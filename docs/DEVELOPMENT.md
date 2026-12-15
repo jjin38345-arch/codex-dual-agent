@@ -79,3 +79,11 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 - room_task 新增 collaborate、decompose、recover。room_control profile 上报工具、环境、技能和负载。room_report 的 assess 必须早于 accept 或 rework。模型在执行阶段先读 room_context.next，处理本人可执行步骤。同一轮内的连续步骤不产生自我通知。
 - 回滚使用安装器上次的完整插件备份，数据目录保持当前值。回滚前暂停未完成任务，保留新版本数据。旧版本不具备新建队列和任务图调度能力，重新安装新版后再恢复。
 - 开发验收使用临时目录、合成原生 ID 与宿主替身。安装验证使用 scripts/deploy.py install --lab 和对应的 uninstall --lab。严格校验与打包命令为 python -B -X utf8 scripts/release.py。真实测试必须使用用户指定的专用会话和明确调用预算。
+
+## 4.3 兼容与恢复
+
+- 面板独占 editGet、editPreview、editSave、editCancel。预览返回配置校验值，保存需带原始版本、预览摘要、请求号和用户确认。替换配对先通过已有创建任务验证两端，新数据库在索引之外初始化。切换日志支持恢复意外退出。删除只复用已有插件目录校验逻辑。
+- 归档支持按聊天编号验证原始分卷与带附加编号的分卷。已配对会话中的历史补录不发提醒。普通增量通过 room_context 返回 nextPage、remaining、notices 和 continuations，room_send 可用 replyTo 指明原问题。短提醒不携带正文或授权。
+- room_claim 兼容原单件接口。批量调用传 action=batch 和 items，可使用 operation 统一给出操作。每项含相对路径和必要的动作参数，回执按输入顺序返回 ok、结果或冲突原因。单批 1 至 100 项，独立请求号可安全重试。reconcile 只记录已核实的路径变化。
+- 版本切换在私有备份目录保留运行库、共享库快照和校验清单。升级只向现有 SQLite 结构增加私有元数据及编辑日志。回滚前先确认没有正在执行的协作，解除待应用的草稿。用 uninstall --restore-library 回退插件并启用恢复副本。保留原路径和升级后的数据，回滚后重新检查权限与插件加载状态。
+- 测试只使用合成任务和独立配置。主发布脚本运行离线测试、清单校验、隐私扫描和可复现打包。

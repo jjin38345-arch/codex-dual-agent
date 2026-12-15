@@ -110,7 +110,8 @@ def etag(lib,rid):
     if not (lib.path(rid)/"conversation.db").is_file():
         return "removed"
     with lib.connect(rid,False) as db:
-        data = [current_seq(db),get(db,"room")["epoch"],get(db,"display",{}),
+        draft=get(db,"pendingEdit",{})
+        data = [current_seq(db),get(db,"room")["epoch"],get(db,"display",{}),draft.get("state"),draft.get("key"),
                 rows(db,"SELECT side,read_seq,hook_seen,last_sync FROM peers"),
                 scalar(db,"SELECT max(updated) FROM outbox"),bool(pulse(lib))]
     return hashlib.sha256(dumps(data).encode()).hexdigest()[:16]
@@ -295,14 +296,22 @@ def pump(server):
                             problems.pop(side,None)
                         except Exception as ex:
                             problems[side] = "待读取：" + type(ex).__name__
+                    if tick%30==0:
+                        from .batches import maintain
+                        try:
+                            maintain(lib,rid)
+                        except (OSError,ValueError):
+                            problems["files"]="租约等待核对"
                 target = "agy" if sidecar else "codex"
                 if not OFFLINE and (not sidecar or os.environ.get("ANTIGRAVITY_LS_ADDRESS")):
                     try:
+                        from .presence import probe
+                        probe(lib,rid,target)
                         deliver(lib,rid,target,sidecar=sidecar)
                         if not sidecar and tick%5==0 and (rid not in recovery or not recovery[rid].is_alive()):
                             with lib.connect(rid,False) as db:
                                 due=scalar(db,"SELECT 1 FROM outbox o JOIN meta m ON m.key='resume:'||o.id "
-                                           "WHERE o.target='codex' AND o.state='queued' AND "
+                                           "WHERE o.target='codex' AND o.reason='smoke' AND o.state='queued' AND "
                                            "json_extract(m.value,'$.tried')=0 AND json_extract(m.value,'$.due')<=?",now())
                             if due:
                                 recovery[rid]=threading.Thread(target=recover,args=(rid,),daemon=True)

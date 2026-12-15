@@ -40,6 +40,14 @@ class RoomTest(unittest.TestCase):
             return panel(self.lib,tool,args)
         return dispatch(self.lib,actor,tool,{"ref":self.refs[actor],**args})
 
+    def idle_for_delivery(self,side):
+        """A full quiet interval has elapsed since the last arrival and host Stop."""
+        from core.presence import observe
+        with self.lib.connect(self.rid) as db:
+            db.execute("UPDATE outbox SET created=? WHERE target=? AND state='waiting'",(now()-6,side))
+            put(db,"presence:"+side,{})
+            observe(db,side,"idle","test",now()-6)
+
     def task(self,actor="codex",text="写方法",**args):
         return self.call(actor,"room_task",text=text,**args)
 

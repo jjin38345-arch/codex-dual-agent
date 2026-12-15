@@ -82,6 +82,8 @@ def change(db,idx,room,a):
     flags=get(db,"display",{})
     stale_check(room,flags,a)
     action=a.get("action")
+    if get(db,"pendingEdit"):
+        need(action in ("unread","pin"),"请先保存或撤回待应用的编辑。")
     if action=="rename":
         value=title(a.get("name"))
         if room["name"]==value:
@@ -264,6 +266,7 @@ def manage(lib,name,a):
                     if name=="spaceChange":
                         return change(db,idx,meta,a)
                     need(name in ("deletePreview","deleteSpace"),"不支持的操作")
+                    need(not get(db,"pendingEdit"),"请先撤回待应用的编辑。")
                     stale_check(meta,get(db,"display",{}),a)
                     idle(db,meta)
                     report=proof(db,meta,folder)

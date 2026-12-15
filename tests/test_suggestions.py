@@ -111,3 +111,35 @@ class SuggestionTest(RoomTest):
     def test_inaccessible_directory_is_not_a_suggestion(self):
         with patch("core.native.os.scandir",side_effect=PermissionError):
             self.assertIsNone(native.live_directory(self.roots["codex"]))
+
+class PanelPathTest(unittest.TestCase):
+    def test_formatting_keeps_native_identity_and_history(self):
+        import shutil
+        import subprocess
+        node=shutil.which("node")
+        if not node:
+            self.skipTest("requires Node to exercise the panel")
+        src=(Path(__file__).resolve().parents[1]/"ui/panel.js").read_text("utf8")
+        helpers=src[src.index("function folderText("):src.index("const folderFields=")]
+        checks=r"""
+const assert=require("node:assert/strict");
+const full='Q:\\研究\\MiXeD Folder';
+for(const p of ['q:/研究/MiXeD Folder','q:\\研究\\MiXeD Folder',full]){
+  assert.equal(folderText(p),full);
+  assert(sameFolder(full,p));
+  assert.equal(savedFolder(full,p),p);
+}
+for(const v of ['codex://threads/example','https://site.example/path','/tmp/path','文件/a.txt']){
+  assert.equal(folderText(v),v)
+}
+assert(!sameFolder('Q:\\One','Q:\\Other'))
+assert(!sameFolder('',''))
+assert.equal(savedFolder(full,'Q:\\Other'),full)
+assert.equal(fileText('目录/a.txt'),'目录\\a.txt')
+assert.equal(messageText({kind:'file',text:'目录/a.txt · 已核对移走位置 存档/旧.txt'}),
+             '目录\\a.txt · 已核对移走位置 存档\\旧.txt')
+const note='我手写的 q:/研究/数据 及 https://site.example/path'
+assert.equal(messageText({kind:'user',text:note}),note)
+assert.equal(messageText({kind:'assistant',text:note}),note)
+"""
+        subprocess.run([node,"-"],input=helpers+checks,encoding="utf8",check=True,timeout=12,**app_args())

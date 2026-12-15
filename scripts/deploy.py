@@ -262,6 +262,9 @@ class Install:
         previous["managedConfig"]=not bool(self.old)
         write_json(backup/"before.json",previous)
         self.stop()
+        if self.old:
+            from core.upgrade import snapshot
+            snapshot(self.data,backup)
         changed=[]
         try:
             for name,dest,src,root in (("agy",self.agypath,agy,self.config/"plugins"),
@@ -287,10 +290,12 @@ class Install:
             write_json(self.record,{"version":VERSION,"backup":key,"data":str(self.data),
                 "agyHash":tree_sha(self.agypath),"marketHash":tree_sha(self.market),
                 "codexCache":plugin["installedPath"],"config":self.config_state()})
+            from core.upgrade import repair
+            coverage=repair(Library(self.data))
         except Exception:
             self.rollback(backup,changed)
             raise
-        return {"installed":VERSION,"backup":str(backup),"data":str(self.data),"codex":plugin["installedPath"],
+        return {"installed":VERSION,"history":coverage,"backup":str(backup),"data":str(self.data),"codex":plugin["installedPath"],
                 "antigravity":str(self.agypath),"next":"在客户端重新加载插件并审阅 Codex /hooks。"}
 
     def rollback(self,backup,changed):
@@ -327,7 +332,7 @@ class Install:
         if errors:
             raise Problem("文件已回滚，请核对 Codex 市场："+str(errors[0])[:180])
 
-    def uninstall(self):
+    def uninstall(self,restore_library=False):
         need(self.old,"未发现本工具管理的安装")
         backup=assert_under(self.backups/self.old["backup"],self.backups)
         need(backup.parent==self.backups and (backup/"before.json").is_file(),"未找到回滚记录")
@@ -336,8 +341,16 @@ class Install:
         need(self.config_state()==self.old["config"] or self.config_state()==previous["config"] or
              all(isinstance(v,dict) for v in self.config_state().values()),"插件配置已由外部调整，请核对")
         self.stop()
+        from core.upgrade import restore_copy
+        from core.store import Library
+        from core.maintenance import busy
+        need(not busy(Library(self.data)),"协作仍在工作或有待应用的编辑，请处理后再回滚")
+        restored=restore_copy(backup,self.data) if restore_library else None
         self.rollback(backup,["agy","market","config","registered"])
-        return {"restored":True,"dataRetained":str(self.data),"backup":str(backup)}
+        if restored:
+            write_json(self.local,{"data":str(restored),"previous":str(self.data)})
+        return {"restored":True,"dataRetained":str(self.data),"backup":str(backup),
+                "activeData":str(restored or self.data)}
 
 
 if __name__=="__main__":
@@ -345,10 +358,13 @@ if __name__=="__main__":
     p.add_argument("action",choices=("install","uninstall"))
     p.add_argument("--lab",type=Path)
     p.add_argument("--data",type=Path)
+    p.add_argument("--restore-library",action="store_true",help="Restore a verified upgrade snapshot to a separate folder on rollback")
     args=p.parse_args()
+    if args.restore_library and args.action!="uninstall":
+        p.error("--restore-library requires uninstall")
     try:
         app=Install(args.lab,args.data)
-        print(dumps(app.install() if args.action=="install" else app.uninstall()))
+        print(dumps(app.install() if args.action=="install" else app.uninstall(args.restore_library)))
     except (Problem,OSError,ValueError,KeyError,subprocess.SubprocessError) as e:
         print("安装或回滚失败：" +str(e)[:440],file=sys.stderr)
         raise SystemExit(1)

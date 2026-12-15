@@ -1,5 +1,5 @@
 *{box-sizing:border-box}
-:root{--bg:#fff;--tint:#f6f8f7;--side:#f3f6f4;--ink:#162c29;--muted:#61736e;--line:#dce5e0;--green:#116252;--lime:#d3f393;--wash:#e1f0e9;--gold:#985512;--warn:#fff5e3;--danger:#a13c37;--blue:#275784;--bluebg:#e1edfb;--purple:#6b508d;--purplebg:#eee7fb;font:14px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
+ :root{--bg:#fff;--tint:#f6f8f7;--side:#f3f6f4;--ink:#162c29;--muted:#61736e;--line:#dce5e0;--green:#116252;--lime:#d3f393;--wash:#e1f0e9;--gold:#985512;--warn:#fff5e3;--danger:#a13c37;--blue:#275784;--bluebg:#e1edfb;--purple:#6b508d;--purplebg:#eee7fb;font:14px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--bg)}
 body,h1,h2,h3,p{margin:0}button,input,select,textarea{font:inherit;color:inherit;max-width:100%}button,select{cursor:pointer}
 button{border:1px solid transparent;border-radius:9px;background:transparent;padding:6px 12px;white-space:nowrap;font-weight:550;transition:background .14s,border-color .14s}
 button:hover{background:var(--wash)}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #65ac98;outline-offset:2px}
@@ -430,8 +430,6 @@ button.unlink:hover{background:var(--warn);border-color:var(--line);color:var(--
 #existingReview>div{margin-top:5px;color:var(--muted);overflow-wrap:anywhere}
 #dialogbody .matched-id{font-size:11px;color:var(--blue);display:block;overflow-wrap:anywhere;padding-bottom:6px}
 #dialogbody .matched-id:empty{display:none}
-#dialogbody #projects label{margin-top:0}
-#dialogbody #projects select{overflow:hidden;text-overflow:ellipsis}
 #dialogbody .create-options button[aria-pressed=true]{border:1px solid var(--line)}
 @media(max-width:440px){#projects.create-grid{grid-template-columns:minmax(0,1fr)}}
 
@@ -440,8 +438,6 @@ button.unlink:hover{background:var(--warn);border-color:var(--line);color:var(--
 .desk-guide strong{font-size:14px}.desk-guide .minor{margin:4px 0;line-height:1.65}
 .desk-guide kbd{font:inherit;font-size:12px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;background:var(--bg);padding:0 4px;color:var(--ink)}
 .desk-guide .project-path{padding:6px 0;user-select:all}
-.desk-guide #codexPick label{margin:6px 0;font-size:0}
-.desk-guide #codexPick select{font-size:13px;margin:6px 0;text-overflow:ellipsis}
 .guide-status,.desktop-fix{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
 .guide-status>span,.desktop-fix>span{min-width:0;overflow-wrap:anywhere}
 .guide-status button,.desktop-fix button{flex:none;font-size:12px;padding:2px 3px}
@@ -453,4 +449,97 @@ button.unlink:hover{background:var(--warn);border-color:var(--line);color:var(--
 @media(max-width:420px){
  .creating .create-options{display:grid;grid-template-columns:1fr .79fr 1.1fr;gap:1px;padding:3px}
  .creating .create-options button{font-size:11px;line-height:1.35;padding:7px 1px;text-wrap:balance}
+}
+
+/* Pair editor and one-step replacement confirmation. */
+.paired-id,.edit-dest small{display:block;overflow-wrap:anywhere;color:var(--muted);font:12px/1.55 ui-monospace,Consolas,monospace}
+.paired-id{margin:-4px 0 14px}
+.edit-choice{display:grid;gap:9px;margin:12px 0}
+.edit-choice label{display:flex;align-items:flex-start;gap:10px;padding:13px 14px;border-radius:12px;
+ border:1px solid var(--line);cursor:pointer;margin:0}
+.edit-choice label:has(:checked){border-color:var(--blue);background:var(--wash)}
+.edit-choice label:last-child:has(:checked){border-color:#c35353;background:rgba(197,68,68,.08)}
+.edit-choice input[type=radio]{width:16px;height:16px;flex:0 0 auto;margin:3px 0 0;accent-color:var(--blue)}
+.edit-choice small{display:block;color:var(--muted);font-weight:400;font-size:13px;margin-top:4px}
+.edit-destinations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.edit-dest{display:flex;gap:9px;align-items:flex-start;min-width:0}
+.edit-dest>div{min-width:0}
+.edit-dest small{margin-top:5px}
+button.regenerate-room{margin:4px 0 0;padding-left:0}
+#accessHint{margin:-6px 0 14px}
+#dialog [hidden]{display:none!important}
+@media(max-width:560px){.edit-destinations{grid-template-columns:1fr}.unfinished{flex-wrap:wrap}}
+
+#dialogbody .edit-choice label{display:flex;align-items:flex-start;gap:10px;margin:0}
+#dialogbody .edit-choice label>input[type=radio]{display:block;width:16px;min-height:0;height:16px;flex:none;margin:3px 0 0;padding:0}
+#dialog.edit-view #dialogactions .regenerate-room{padding:0;color:var(--blue);margin:0;font-size:13px}
+#dialog.creating #dialogactions{z-index:2}
+#dialog.edit-view .per-side small.paired-id{max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#dialog.creating .edit-choice small{line-height:1.55}
+@media(max-width:520px){
+ #dialog.creating #dialogactions{gap:6px;flex-wrap:wrap}
+ #dialog.creating #dialogactions button{font-size:12px;padding:8px 10px}
+ #dialog.creating #dialogactions #regenerateRoom{font-size:12px;padding:0}
+ #dialog.creating #dialogactions .spacer{min-width:0}
+ #dialogbody .edit-choice label{padding:11px}
+}
+
+/* Shared project and directory control. The list lives in the dialog's
+   top layer so narrow cards and the sticky footer cannot crop it. */
+#dialogbody :is(.project-picker,.rootbox){min-width:0;margin:10px 0}
+#dialogbody .project-picker>label,#dialogbody .path-heading>label{display:block;margin:0 0 5px;font-size:13px}
+#dialogbody .path-heading{display:flex;justify-content:space-between;gap:5px;align-items:baseline}
+#dialogbody .path-heading .path-browse,#dialogbody #projects #reloadAgy{font-size:12px;padding:0 2px;color:var(--blue);font-weight:500}
+#dialogbody .pathinput{margin:0;align-items:stretch}
+#dialogbody :is(input:not([type="checkbox"],[type="radio"]),textarea,select):focus-visible:not(.path-value){outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--wash)}
+#dialogbody .path-control{
+ display:flex;align-items:center;gap:8px;flex:1;min-width:0;width:100%;height:37px;
+ padding:0 10px;background:var(--bg);border:1px solid var(--line);border-radius:9px;
+ font:inherit;font-size:13px;font-weight:400;color:var(--ink);text-align:left;
+ transition:border-color .13s,box-shadow .13s
+}
+#dialogbody .path-control:hover{border-color:var(--muted)}
+#dialogbody .path-control[aria-expanded="true"]{transition:none}
+#dialogbody .path-control:is(:focus-within,[aria-expanded="true"]){
+ outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--wash)
+}
+#dialogbody .path-control svg,#folderChoices svg{flex:none;width:16px;height:16px;color:var(--muted)}
+#dialogbody .path-value{
+ flex:1;min-width:0;width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+ font:inherit;text-align:left;line-height:1.45;direction:ltr
+}
+#dialogbody input.path-value{height:100%;outline:none;border:0;margin:0;padding:0;background:none;border-radius:0}
+#dialogbody input.path-value:focus{text-overflow:clip}
+#dialogbody .path-arrow{display:grid;place-items:center;border:0;padding:0;width:28px;height:28px;margin:0 -6px 0 -5px;border-radius:6px;flex:none}
+#dialogbody .path-control[aria-expanded="true"]>svg:last-child,
+#dialogbody input[aria-expanded="true"]+.path-arrow svg{color:var(--blue);transform:rotate(180deg)}
+.path-detail,#folderChoices .folder-name small{
+ display:block;border-radius:5px;padding:2px 6px;background:var(--tint);color:var(--muted);
+ font-size:11px;font-weight:400;line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%
+}
+#folderChoices{
+ position:fixed;z-index:20;margin:0;padding:4px;inset:auto;overflow-y:auto;overscroll-behavior:contain;
+ border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:left;
+ box-shadow:0 6px 26px #0e24401c,0 2px 6px #0e24400a;scrollbar-width:thin;font-size:13px;line-height:1.45
+}
+#folderChoices [role="option"]{display:flex;gap:9px;align-items:center;cursor:pointer;border-radius:8px;padding:8px 9px}
+#folderChoices [role="option"]>div{flex:1;min-width:0}
+#folderChoices .folder-name{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-weight:530;overflow-wrap:anywhere}
+#folderChoices .folder-path{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin-top:1px}
+#folderChoices [aria-selected="true"] :is(svg,.folder-name){color:var(--blue)}
+#folderChoices [aria-selected="true"]{background:var(--tint)}
+#folderChoices [aria-disabled="true"]{opacity:.55;cursor:default}
+#folderChoices [aria-disabled="false"]:is(.cursor,:hover){background:var(--wash)}
+#folderChoices:has([role="option"]:hover) .cursor:not(:hover){background:transparent}
+#dialogbody #projects{position:relative;display:block;min-width:0}
+#dialogbody #projects #reloadAgy{position:absolute;top:0;right:0}
+#dialogbody #projects #codexPick label{padding-right:72px}
+#dialogbody .project-path,#dialogbody .consent-note,.setting p{overflow-wrap:anywhere}
+@media(max-width:520px){
+ #dialogbody .path-control{gap:6px;padding:0 8px}
+ #dialogbody .path-detail{max-width:31%}
+ #folderChoices .folder-name small{max-width:68%}
+}
+@media(forced-colors:active){
+ #dialogbody .path-control:focus-within,#folderChoices .cursor{outline:2px solid Highlight}
 }

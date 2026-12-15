@@ -186,8 +186,8 @@ def manual(db, actor, a):
         return notify(db,update(db,tid,stage="blocked",rev=rev),actor,[opposite(actor)],"blocked",body(a.get("text")))
     if action == "submit":
         need(actor == owner and stage in ("assigned","running"), "请由执行方提交当前任务")
-        need(not scalar(db, "SELECT count(*) FROM files WHERE task=? AND state='claimed'",tid),
-             "提交前请登记文件版本或释放未改动文件")
+        from .batches import clear_before_submit
+        clear_before_submit(db,tid)
         need(not scalar(db,"SELECT count(*) FROM tasks WHERE parent=? AND stage NOT IN ('accepted','cancelled')",tid),
              "请先完成子任务验收")
         text = body(a.get("text"))
@@ -233,6 +233,10 @@ def control(db, actor, a):
         return meta
     if action == "pause":
         meta["state"] = "paused"
+        draft=get(db,"pendingEdit",{})
+        if draft:
+            draft.update(state="failed",detail="配对已暂停。请重新核对草稿或撤回编辑。")
+            put(db,"pendingEdit",draft)
     else:
         need(actor == PANEL, "该操作需要用户在本机面板执行")
         if action == "mode":

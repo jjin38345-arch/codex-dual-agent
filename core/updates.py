@@ -201,7 +201,7 @@ def install_job(job):
                 opts=["--lab",str(lab)]
             proc=subprocess.run([sys.executable,"-B","-X","utf8",str(dest/"scripts/deploy.py"),
                                  "install","--data",str(lib.root),*opts],cwd=dest,stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL,timeout=180,**app_args())
+                                 stderr=subprocess.DEVNULL,timeout=1800,**app_args())
             need(proc.returncode==0,"更新未成功，请检查本地备份和安装器日志")
             result("success","安装完成，请在两端重新加载插件并审阅钩子。")
     except Exception as e:

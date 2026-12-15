@@ -17,16 +17,16 @@ TASK = MUT + " action task rev text"
 NAMES = {
 "room_pair":("打开本机面板、从当前聊天生成十分钟一次性配对码或检查配对状态。",
              "action session "+DEFAULTS,"panel code status"),
-"room_context":("首次收到 [CDA4] 用 notice，否则传 room 和 ref。宿主提供当前已配对会话时可空参恢复，按 next 执行本人步骤。",
-                "room ref notice task recover",""),
+"room_context":("首次收到 [CDA4] 用 notice，否则传 room 和 ref。handled 时停止。按 next 执行本端步骤，需要续读时传 page=nextPage。",
+                "room ref epoch notice task recover page",""),
 "room_search":("查可见历史。按 seq 及 offset 分段读，按 task、时间、来源或关键词搜索。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),
-"room_send":("发给对端，update 仅归档。需要答复用 question、reply 或 review。",MUT+" to text reason task rev",""),
+"room_send":("发给对端，update 仅归档。需要答复用 question 或 review，回复用 reply 和对应的 replyTo 通知号。",MUT+" to text reason task rev replyTo",""),
 "room_task":("用户要求共同完成时用 collaborate。先查 next 避免重复。recover 恢复，decompose 用 steps 细化，修改传 task 和 rev。",
              TASK+" lead owner parent goal constraints verification cost complex scopeChange steps",
              "collaborate recover decompose create status start assign transfer cancel retry replan"),
-"room_claim":("领取项目相对路径。使用返回的 base 和草稿路径，提交须包含本次文件 SHA-256。",
-              MUT+" action task rev path base hash note draft sync","inspect claim renew commit release"),
+"room_claim":("按项目相对路径领取或交接文件。多文件首选 action=batch、items 数组，每批 1–100 项，逐项指定 action 和 path。",
+              MUT+" action task rev path base hash note draft sync items operation movedTo missing category","inspect claim renew commit release reconcile batch"),
 "room_report":("自主任务 submit 写证据 verification。复核先 assess，再 accept 或 rework，均传 text 与 verification。block 说明 cause。",
                TASK+" differences cost risks verification cause","opinion propose start progress block support submit assess rework accept"),
 "room_control":("查看任务与能力，记录或撤回决定、暂停协作。用户审批、恢复、解绑只在面板进行。",
@@ -48,10 +48,10 @@ NAMES = {
 }
 TYPES = {"integer":"rev epoch seq offset length limit after before decision lines window load",
          "number":"from to waitSeconds idleTimeoutSeconds pollInterval",
-         "boolean":"recover versions complex scopeChange draft sync includeLocks apply noBackup noWait force anyTurn vision web network environment",
-         "array":"skills tools environments paths files readonlyZones steps"}
+         "boolean":"missing recover versions complex scopeChange draft sync includeLocks apply noBackup noWait force anyTurn vision web network environment",
+         "array":"items skills tools environments paths files readonlyZones steps"}
 REQUIRED = {"room_send":["text"],"room_report":["action","task","rev"],"room_task":["action"],
-            "room_control":["action"],"room_claim":["action","path"],"room_pair":["action"]}
+            "room_control":["action"],"room_claim":["action"],"room_pair":["action"]}
 ENUMS = {"to":["codex","agy"],"lead":["codex","agy"],"owner":["codex","agy"],
          "cause":["capability","failure","blocked"],
          "reason":["update","question","reply","review","blocked","request"]}
@@ -66,6 +66,13 @@ def tools():
             entry={"type":typ}
             if typ=="array":
                 entry["items"]={"type":"string"}
+            if key=="items" and name=="room_claim":
+                from .batches import OPS
+                fieldspec={k:{"type":"string"} for k in ("path","base","hash","note","movedTo","category")}
+                fieldspec.update({k:{"type":"boolean"} for k in ("draft","sync","missing")})
+                fieldspec["action"]={"type":"string","enum":list(OPS)}
+                entry.update(minItems=1,maxItems=100,items={"type":"object","properties":fieldspec,
+                             "required":["path"],"additionalProperties":False})
             if key=="steps":
                 fieldspec={k:{"type":"string"} for k in ("key","text","output","input","verification","preferred")}
                 fieldspec["preferred"]["enum"]=["codex","agy"]

@@ -202,6 +202,7 @@ class GraphTest(RoomTest):
         t=self.item("work")
         first=self.act("codex",t,"support",text="请查阅资料")
         self.assertRaises(Problem,self.act,"codex",t,"support",text="重复请求")
+        self.idle_for_delivery("agy")
         delivered=deliver(self.lib,self.rid,"agy",sidecar=True,send=lambda *a,**kw:("queued","等待"))
         self.assertEqual(delivered["state"],"queued")
         self.assertEqual(self.item("work")["owner"],"codex")
@@ -278,6 +279,7 @@ class WakeTest(RoomTest):
     def queue(self):
         from core.delivery import recover_queue
         self.task("agy")
+        self.idle_for_delivery("codex")
         t=deliver(self.lib,self.rid,"codex",send=lambda *a,**kw:("queued","已排队，宿主未确认唤醒"))
         with self.lib.connect(self.rid) as db:
             put(db,"resume:"+t["id"],{"due":now()-1,"tried":False})

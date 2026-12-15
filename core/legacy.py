@@ -41,6 +41,8 @@ def expand(root, values):
 
 
 def guard(db, folder, actor, a):
+    from .access import allow
+    allow(db,actor)
     root = roots(db)[actor]
     need(root,"缺少已授权项目目录")
     name = relative_to(a["manifest"],root)
@@ -67,6 +69,10 @@ def mirror(db, folder, actor, a):
     direction=a.get("direction","primary-to-mirror")
     need(direction in ("primary-to-mirror","mirror-to-primary"),"同步方向无效")
     left,right=(("agy","codex") if direction=="primary-to-mirror" else ("codex","agy"))
+    from .access import allow
+    allow(db,left)
+    allow(db,right,write=a.get("apply") is True)
+    allow(db,actor,write=a.get("apply") is True)
     src,dst=dirs[left],dirs[right]
     apply = a.get("apply") is True
     result=[]
@@ -87,7 +93,7 @@ def mirror(db, folder, actor, a):
         need(h!="-","找不到来源文件")
         if h!=b and apply:
             entry=one(db,"SELECT * FROM files WHERE path=?",rel)
-            need(entry and entry["state"]=="committed" and entry["owner"]==left and entry["hash"]==h,
+            need(entry and entry["state"]=="committed" and entry["owner"]==left and entry["hash"]==h and entry["epoch"]==get(db,"room")["epoch"],
                  "请先由来源端用 room_claim 登记该文件的提交版本")
             need(entry["mirror"]==b and b in ("-",entry["base"]), "目标已变更或原始版本不同，请先合并")
             artifacts(folder,q,b)

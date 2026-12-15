@@ -113,17 +113,26 @@ def match(db, side, node):
     p=json.loads(peer["profile"])
     missing=[]
     denied=[]
+    from .access import access
+    grant=access(db,side)
     fit=[]
     score=0
+    text=node.get("text","")
+    if grant=="chat" and re.search(r"读取文件|核验文件|检查文件|查阅文件|读取项目|项目目录|read files?",text,re.I):
+        denied.append("项目读取")
+    if grant!="edit" and re.search(r"提交文件|实现改动|编辑文档|编写代码|修改代码|落盘|写入文件|生成文件",text):
+        denied.append("项目写入")
     for req in node["requires"]:
         val=p.get(req)
         if req=="write":
             scope=str(val or "unknown").lower()
-            val=(False if not peer["root"] or scope in ("read-only","readonly","none","denied","false") else
+            val=(False if grant!="edit" or not peer["root"] or scope in ("read-only","readonly","none","denied","false") else
                  True if scope in ("workspace-write","danger-full-access","project","allowed","true","write") else None)
             if val and p.get("roots"):
                 from pathlib import Path
                 val=any(Path(peer["root"]).is_relative_to(root) for root in p["roots"])
+        elif req=="environment" and grant=="chat":
+            val=False
         elif ":" in req:
             group,name=req.split(":",1)
             manifest=p.get({"skill":"skills","tool":"tools","env":"environments"}[group])
@@ -185,7 +194,7 @@ def wake(db, t, actor, kind, reason, targets):
 
 def dispatch_ready(db, root, actor):
     root=detail(db,root["id"])
-    if root["stage"]!="running":
+    if root["stage"]!="running" or get(db,"pendingEdit"):
         return root
     children=parts(db,root["id"])
     for t in children:
@@ -214,6 +223,7 @@ def dispatch_ready(db, root, actor):
 
 
 def begin(db, actor, args, intent=None):
+    need(not get(db,"pendingEdit"),"配置待应用，当前步骤结束后再发起新任务。")
     goal=body(args.get("text"))
     meta=get(db,"room")
     intent=intent or parse(goal)
@@ -238,6 +248,7 @@ def begin(db, actor, args, intent=None):
     s={"auto":True,"main":tid,"kind":kind,"mode":mode,"override":bool(intent.get("mode")),
        "verification":body(args.get("verification") or "核对原始目标、全部验收记录、文件版本和遗留问题",1200),
        "constraints":body(args.get("constraints") or "沿用本次授权范围，重大变化单独确认",1200)}
+    s["stageNumber"]=phase_number(goal)
     t=insert(db,tid,lead,lead,goal,"consult" if consult else "running",s,consult=consult)
     build(db,t,plan)
     wake(db,t,actor,"consult" if consult else "autonomy",goal,SIDES if consult else [])
@@ -246,6 +257,8 @@ def begin(db, actor, args, intent=None):
 
 def active_owner(db,t):
     stage=t["stage"]
+    if get(db,"pendingEdit") and stage not in ("running","review","compare"):
+        return []
     if t["parent"] and detail(db,t["parent"])["stage"]!="running":
         return []
     if stage in ("review","compare"):
@@ -273,10 +286,18 @@ def next_steps(db,actor,focus=""):
     return sorted(works,key=lambda w:(w["task"]!=focus,w["main"]!=focus))
 
 
+def phase_number(text):
+    m=re.search(r"(?:第\s*(\d+)\s*阶段|(?:阶段|stage|phase)\s*([0-9]+))",text or "",re.I)
+    return int(m[1] or m[2]) if m else None
+
+
 def resume(db,actor,a):
     tid=a.get("task")
     if not tid:
         active=[t for t in rows(db,f"SELECT * FROM tasks WHERE {ACTIVE} AND parent=''") if auto(t)]
+        wanted=phase_number(a.get("text"))
+        if wanted is not None:
+            active=[t for t in active if phase_number(t["text"])==wanted]
         if len(active)!=1:
             return
         root=active[0]
@@ -344,10 +365,29 @@ def evaluate(db,t,actor,a):
     text=body(a.get("text"),60000)
     if action=="submit":
         need(actor==owner and t["stage"]=="running","先领取当前步骤并完成工作。")
-        need(not scalar(db,"SELECT 1 FROM files WHERE task=? AND state='claimed'",tid),"请先提交或释放文件。")
+        from .batches import clear_before_submit
+        clear_before_submit(db,tid)
         need(t["parent"] or s.get("integrating"),"等待全部依赖项通过复核。")
         s["evidence"]=body(a.get("verification"),6000)
         s.pop("assessment",None)
+        if s.get("integrating") and not t["parent"]:
+            children=parts(db,tid)
+            if len(children)==1:
+                child=children[0]
+                cs=spec(child)
+                review=cs.get("reviews",[])
+                from .batches import review_stamp
+                if (child["stage"]=="accepted" and child["result"]==text and
+                        cs.get("evidence")==s["evidence"] and review and review[-1]["decision"]=="accept"
+                        and review[-1]["side"]!=child["owner"] and cs.get("reviewStamp")
+                        and cs["reviewStamp"]==review_stamp(db,child)
+                        and not scalar(db,"SELECT 1 FROM versions WHERE task=?",tid)):
+                    s["reused"]={"task":child["id"],"rev":child["rev"],"by":review[-1]["side"]}
+                    invalidate(db,tid)
+                    t=update(db,tid,stage="accepted",rev=rev,result=text,accepted=child["accepted"],spec=dumps(s))
+                    emit(db,actor,"reused","交付内容、版本和验收范围未变，复用独立复核 "+child["id"],task=tid)
+                    emit(db,t["lead"],"final",text,task=tid)
+                    return t
         invalidate(db,tid)
         t=update(db,tid,stage="review",rev=rev,result=text,spec=dumps(s))
         return wake(db,t,actor,"evidence","请先独立核对原始要求及证据。\n"+s["evidence"],[opposite(owner)])
@@ -366,6 +406,9 @@ def evaluate(db,t,actor,a):
     s.setdefault("reviews",[]).append(item)
     invalidate(db,tid)
     if action=="accept":
+        if t["parent"] and len(parts(db,t["parent"]))==1:
+            from .batches import review_stamp
+            s["reviewStamp"]=review_stamp(db,t)
         t=update(db,tid,stage="accepted",accepted=text,rev=rev,spec=dumps(s))
         wake(db,t,actor,"accepted",text,[] if t["parent"] else [t["lead"]])
         if t["parent"]:
