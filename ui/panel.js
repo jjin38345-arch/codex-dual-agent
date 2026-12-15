@@ -350,7 +350,18 @@ function setting(title,description,controls=''){
   return '<div class="setting"><div><strong>'+esc(title)+'</strong><p>'+esc(description)+'</p></div><div class="actions">'+controls+'</div></div>';
 }
 function bytes(value){
-  return value<1024*1024?(value/1024).toFixed(1)+' KB':(value/1024/1024).toFixed(1)+' MB';
+  const units=['B','KiB','MiB','GiB','TiB'];
+  let i=0;
+  while(value>=1024&&i<units.length-1){value/=1024;i++}
+  return value.toFixed(i===0?0:i<3?1:2)+' '+units[i];
+}
+function backupRows(b){
+  if(!b||b.error)return setting('升级备份',b?.error||'请重新加载新版服务。',btn('refresh','刷新'));
+  const recent=b.latest?' · 最近备份 '+dt(b.latest):' · 下次升级时创建';
+  return setting('共享库快照',b.count+' 份 · 占用 '+bytes(b.bytes)+' · 去重节省 '+bytes(b.saved)+recent,tag('保留 '+b.keep+' 份'))+
+    setting('备份位置',folderText(b.path),btn('backupSettings','备份设置'))+
+    setting('过期快照','可清理 '+b.remove+' 份 · 预计释放 '+bytes(b.reclaim)+'。始终保留当前回滚所需的快照。安装成功后自动清理。',
+      b.remove||b.reclaim?btn('backupClean','立即清理'):tag('无需清理'));
 }
 async function settingsPage(group=settingsGroup){
   settingsGroup=group;
@@ -372,6 +383,7 @@ async function settingsPage(group=settingsGroup){
     setting('本地存储位置',folderText(s.data),btn('location','更改位置'))+
     setting('共享归档',s.rooms+' 个空间 · 数据与附件约 '+bytes(s.bytes),rid?btn('export','导出当前会话'):'')+
     setting('迁移保护',s.busy?'正在使用文件或执行任务，请在空闲时迁移。':'复制校验后再切换目录。旧目录会保留，私有历史不会上传。',tag('已开启'))+
+    backupRows(s.backup)+
     (s.previous?setting('上次存储位置',folderText(s.previous)):'')+'</section>';
   const updates='<section class="settingslist" data-group="updates">'+
     setting('Dual Agent　v'+u.version,'GitHub · '+u.repo,btn('checkUpdate','↻ 检查更新','','quiet'))+
@@ -542,6 +554,31 @@ async function action(op,key){
   if(op==='roots')return editRoom(rid);
   if(op==='refresh'&&tab==='settings')return settingsPage();
   if(op==='group')return settingsPage(key);
+  if(op==='backupSettings'){
+    const b=sysInfo.backup;
+    dialog('备份设置',folderBox('备份位置','target','选择独立的本地文件夹',true)+
+      '<label>保留快照数（1–30）<input type="number" required min="1" max="30" step="1" name="keep" value="'+b.keep+'"></label>'+
+      '<p class="hint">更改位置会迁移现有快照并校验，成功后移除旧位置的插件备份。共享会话目录保持不变。减少份数后可手动清理，或等下一次升级成功。</p>',
+      '保存设置',async a=>{
+        $('ok').textContent='正在校验…';
+        const result=await api('backupConfigure',{target:a.target.trim(),keep:Number(a.keep),confirm:true,proof:b.proof});
+        await settingsPage('storage');
+        if(result.warning)dialog('备份位置已更改','<p>'+esc(result.warning)+'</p>');
+      });
+    $('dialogform').elements.target.value=folderText(b.path);
+    syncPathControls();
+    return;
+  }
+  if(op==='backupClean'){
+    const b=sysInfo.backup;
+    dialog('清理过期快照','<p>将清理 '+b.remove+' 份过期快照，预计释放 '+bytes(b.reclaim)+'。</p><p class="hint">仅移除不再使用的备份数据。保留当前回滚快照、原生聊天、项目文件及共享会话。</p>','确认清理',async()=>{
+      $('ok').textContent='正在校验…';
+      const result=await api('backupClean',{confirm:true,proof:b.proof});
+      await settingsPage('storage');
+      dialog('清理完成','<p>已清理 '+result.removed+' 份快照，释放 '+bytes(result.freed)+'。</p>');
+    });
+    return;
+  }
   if(op==='location'||op==='localDir'){
     const store=op==='location';
     dialog(store?'迁移共享会话':'本地发布目录',folderBox(store?'新文件夹':'可信发布目录','target',store?'选择新建或空文件夹':'清空可关闭本地更新',store)+'<p class="hint">'+(store?'服务将暂时停止写入。复制并验证后切换，原目录完整保留。':'只从你信任的来源安装更新。校验文件可检查完整性，不能证明作者身份。')+'</p>',

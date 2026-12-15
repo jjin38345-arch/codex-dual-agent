@@ -398,6 +398,8 @@ def configure_roots(lib,rid,a):
     need(isinstance(zones,list) and all(isinstance(x,str) and x.strip() for x in zones),"只读区域无效")
     for p in allowed.values():
         if p:
+            from .backups import separate
+            separate(Path(p))
             need(not (lib.root.is_relative_to(p) or Path(p).is_relative_to(lib.root)),"项目目录与共享数据须分开")
     with lib.connect(rid) as db:
         meta=get(db,"room")
@@ -468,7 +470,7 @@ def panel(lib, name, a):
         return remove_legacy(a)
     if name=="configureRoots":
         return configure_roots(lib,rid,a)
-    if name in ("storage","storagePreview","storageApply","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):
+    if name in ("storage","storagePreview","storageApply","backupClean","backupConfigure","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):
         from .maintenance import maintenance
         return maintenance(lib,name,a)
     if name=="list":

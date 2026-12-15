@@ -192,6 +192,8 @@ def install_job(job):
             dest=home()/"incoming"/token()
             dest.mkdir(parents=True,exist_ok=False)
             extract_release(payload,candidate,dest)
+            from .backups import staged_files,discard_stage
+            files=staged_files(dest)
             need(not busy(lib),"下载期间有新任务开始，已取消安装")
             result("running","已校验，正在备份并升级双端…")
             opts=[]
@@ -203,7 +205,12 @@ def install_job(job):
                                  "install","--data",str(lib.root),*opts],cwd=dest,stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL,timeout=1800,**app_args())
             need(proc.returncode==0,"更新未成功，请检查本地备份和安装器日志")
-            result("success","安装完成，请在两端重新加载插件并审阅钩子。")
+            try:
+                discard_stage(dest,files)
+                warning=""
+            except (ValueError,OSError):
+                warning="安装暂存有改动或占用，已保留。"
+            result("success","安装完成，请在两端重新加载插件并审阅钩子。"+warning)
     except Exception as e:
         result("failed",str(e) if isinstance(e,Problem) else "更新失败，详情类型 "+type(e).__name__)
 

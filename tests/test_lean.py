@@ -194,8 +194,8 @@ class PatchOnly(RoomTest):
     def test_preserves_stopped_task_and_rejects_running_task(self):
         from core.upgrade import snapshot_guard,patch_in_use
         from core.maintenance import busy
-        backup=self.base/"safe"
-        backup.mkdir()
+        backup=home()/"backups"/"20260101-000000-abcdef"
+        backup.mkdir(parents=True)
         t=self.act("codex",self.task(owner="codex"),"start")
         with self.lib.connect(self.rid) as db:
             put(db,"presence:codex",{"state":"idle","at":now()-90,"since":now()-90})
@@ -217,7 +217,8 @@ class PatchOnly(RoomTest):
         self.assertEqual(self.snap()["tasks"],before["tasks"])
         self.assertEqual(self.snap()["state"],"paused")
         self.assertEqual(self.snap()["epoch"],before["epoch"])
-        self.assertTrue((backup/"library"/"rooms"/self.rid/"conversation.db").exists())
+        from core.upgrade import restore_copy
+        self.assertTrue((restore_copy(backup,self.lib.root)/"rooms"/self.rid/"conversation.db").exists())
         self.assertEqual(self.snap()["tasks"][0]["id"],t["id"])
 
     def test_patch_requires_clear_queue_and_no_drafts(self):
@@ -235,7 +236,7 @@ class PatchOnly(RoomTest):
         from core.upgrade import snapshot_guard
         self.call(PANEL,"room_control",action="pause")
         self.refresh()
-        with patch("core.upgrade.copy_library",side_effect=OSError("test")):
+        with patch("core.backups.create",side_effect=OSError("test")):
             with self.assertRaises(OSError):
                 with snapshot_guard(self.lib.root,self.base/"mock",plugin_only=True):
                     self.fail()

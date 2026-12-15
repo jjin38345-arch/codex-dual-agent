@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 
-from .base import Problem, SIDES, atomic, dumps, get, need, now, read_json, token
+from .base import Problem, SIDES, home, dumps, get, need, now, read_json, token
 from .files import digest
 from .maintenance import relative_files, busy
 from .store import Library
@@ -14,7 +14,7 @@ from .store import Library
 def copy_library(source, dest, manifest=None):
     need(source.resolve()==source and dest.resolve()==dest and not dest.exists()
          and not dest.is_relative_to(source) and not source.is_relative_to(dest),"备份目录与共享库必须分开")
-    entries=list(relative_files(source))
+    entries=list(relative_files(source,legacy=manifest is not None))
     need(all((source/p).stat().st_nlink==1 for p in entries),"备份文件包含不受支持的硬链接")
     size=sum((source/p).stat().st_size for p in entries)
     need(shutil.disk_usage(dest.parent).free > size*1.1 + 32*1024*1024,"共享库备份磁盘空间不足")
@@ -87,8 +87,10 @@ def snapshot_guard(data,backup,*,plugin_only=False):
     try:
         check=patch_in_use if plugin_only else busy
         need(not check(lib),"请等待任务和文件操作结束")
-        hashes=copy_library(data,backup/"library")
-        atomic(backup/"library.json",dumps({"source":str(data),"hashes":hashes}))
+        from .backups import create
+        from .host import owner
+        with owner(home()/"backup.lock"):
+            create(lib,backup)
         need(not check(lib),"协作状态变化，请稍后再试。")
         yield
     finally:
@@ -102,8 +104,11 @@ def snapshot(data,backup):
 
 def restore_copy(backup,live):
     record=read_json(backup/"library.json",{})
-    need(record.get("source")==str(live) and record.get("hashes"),"此快照不属于当前共享库")
     destination=live.with_name(live.name+"-restored-"+token(5))
+    from .backups import FORMAT,restore
+    if record.get("format")==FORMAT:
+        return restore(Library(live),backup,destination)
+    need(record.get("source")==str(live) and record.get("hashes"),"此快照不属于当前共享库")
     copy_library(backup/"library",destination,record["hashes"])
     return destination
 

@@ -94,6 +94,8 @@ def options(lib):
 def directory(lib, value, create=False):
     from .maintenance import folder
     path = folder(value)
+    from .backups import separate
+    separate(path)
     forbidden = (lib.root,home(),codex_home(),agy_home(),agy_home().parent/"config")
     need(not any(path.is_relative_to(root) or root.is_relative_to(path) for root in forbidden),
          "项目目录须与共享库、插件和原生设置分开。")

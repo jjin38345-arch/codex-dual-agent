@@ -272,17 +272,26 @@ class Install:
             cp(self.record,backup/"installed-before.json")
         previous["managedConfig"]=not bool(self.old)
         write_json(backup/"before.json",previous)
-        if plugin_only:
-            from core.upgrade import snapshot_guard
-            from core.host import owner
-            with owner(self.app/"maintenance.lock"),snapshot_guard(self.data,backup,plugin_only=True):
+        from core import backups
+        from core.store import Library
+        from core.host import owner
+        from core.upgrade import snapshot_guard, snapshot
+        from contextlib import nullcontext
+        files=backups.staged_files(stage)
+        # The panel updater holds maintenance.lock across its installer subprocess.
+        managed=SOURCE.parent==self.app/"incoming"
+        with nullcontext() if managed else owner(self.app/"maintenance.lock"):
+            if plugin_only:
+                with snapshot_guard(self.data,backup,plugin_only=True):
+                    self.stop()
+                    result=self.apply(agy,market,previous,backup,key,plugin_only=True)
+            else:
                 self.stop()
-                return self.apply(agy,market,previous,backup,key,plugin_only=True)
-        self.stop()
-        if self.old:
-            from core.upgrade import snapshot
-            snapshot(self.data,backup)
-        return self.apply(agy,market,previous,backup,key)
+                if self.old:
+                    snapshot(self.data,backup)
+                result=self.apply(agy,market,previous,backup,key)
+            result["cleanup"]=backups.finish(Library(self.data),stage,files)
+            return result
 
     def apply(self,agy,market,previous,backup,key,*,plugin_only=False):
         changed=[]
@@ -367,6 +376,8 @@ class Install:
         from core.store import Library
         from core.maintenance import busy
         check=patch_in_use if self.old.get("pluginOnly") and not restore_library else busy
+        if restore_library:
+            need(not patch_in_use(Library(self.data)),"请先处理待发消息和未完成的编辑。")
         need(not check(Library(self.data)),"协作仍在工作或有待应用的编辑，请处理后再回滚")
         self.stop()
         restored=restore_copy(backup,self.data) if restore_library else None

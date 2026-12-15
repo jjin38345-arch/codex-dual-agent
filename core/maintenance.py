@@ -35,9 +35,9 @@ def folder(value):
     return p
 
 
-def relative_files(root):
+def relative_files(root, *, legacy=False):
     # Only known storage areas are migrated. Never ingest a sibling project.
-    for sub in ("registry.db","settings.json","rooms","backups","exports"):
+    for sub in ("registry.db","settings.json","rooms","exports")+(("backups",) if legacy else ()):
         top=root/sub
         if not top.exists():
             continue
@@ -63,14 +63,21 @@ def busy(lib):
 
 
 def library_info(lib):
+    from .backups import overview
+    try:
+        backup=overview(lib)
+    except (ValueError,TypeError,KeyError,OverflowError,OSError,sqlite3.Error) as exc:
+        backup={"error":str(exc) if isinstance(exc,Problem) else "备份位置或清单异常。请检查磁盘和备份目录。"}
     paths=list(relative_files(lib.root))
     return {"data":str(lib.root),"rooms":len(lib.list(True)),"bytes":sum((lib.root/p).stat().st_size for p in paths),
-            "busy":busy(lib),"previous":read_json(home()/"location.json",{}).get("previous","")}
+            "backup":backup,"busy":busy(lib),"previous":read_json(home()/"location.json",{}).get("previous","")}
 
 
 def storage_preview(lib,value):
     src=lib.root
     dest=folder(value)
+    from .backups import separate
+    separate(dest)
     need(not (dest.is_relative_to(src) or src.is_relative_to(dest)), "新旧目录不能相同或互相包含")
     for protected in [home()/"market",home()/"venv",codex_home(),agy_home(), Path(__file__).resolve().parents[1]]:
         need(not (dest.is_relative_to(protected) or protected.is_relative_to(dest)), "请将私有数据放在应用和源码目录之外")
@@ -174,6 +181,9 @@ finally:
 
 
 def maintenance(lib,name,a):
+    if name in ("backupClean","backupConfigure"):
+        from .backups import manage
+        return manage(lib,name,a)
     if name=="storage":
         return library_info(lib)
     if name=="storagePreview":

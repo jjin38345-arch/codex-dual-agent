@@ -209,6 +209,8 @@ class Library:
         roots = {s: normalize_root(args.get(s + "Root")) for s in SIDES}
         for p in roots.values():
             if p:
+                from .backups import separate
+                separate(Path(p))
                 need(not (self.root.is_relative_to(p) or Path(p).is_relative_to(self.root)),
                      "会话数据必须和项目文件夹隔离")
         readonly = args.get("readonly", [])
