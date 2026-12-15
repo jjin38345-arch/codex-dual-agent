@@ -26,7 +26,7 @@ COMPONENTS={
     "core":"__init__ __main__ access batches adapters appview base context creation native desktop agenda intent delivery doctor editing files history hooks host legacy "
            "maintenance mcp presence schema service spaces store updates upgrade workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet",
+    "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet test_lean",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js

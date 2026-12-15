@@ -78,11 +78,8 @@ def handle(side, event, payload, lib=None):
                 observe(db,side,"busy","tool")
                 if paths:
                     guard_after(db,side,paths,payload.get("cwd"))
-                latest=scalar(db,"SELECT max(seq) FROM outbox WHERE target=? AND state IN "
-                              "('waiting','queued','received','sending','uncertain')",side)
-                if latest and latest>get(db,"hinted:"+side,0):
-                    put(db,"hinted:"+side,latest)
-                    extra="共享会话有新的待办。本轮下一次交接前调用 room_context，合并处理即可，不重复派单。"
+                extra=hint(db,side,tool=True)
+                if extra:
                     if side=="codex":
                         return {"hookSpecificOutput":{"hookEventName":event,"additionalContext":extra}}
                     return {"injectSteps":[{"systemMessage":{"systemMessage":extra}}]}
@@ -136,6 +133,8 @@ def handle(side, event, payload, lib=None):
             caps = model_profile(side,model,payload.get("effort"),base=json.loads(peer["profile"]))
             db.execute("UPDATE peers SET model=?,profile=? WHERE side=?",(model,dumps(caps),side))
         if notice:
+            if get(db,"solo:"+side,False):
+                put(db,"solo:"+side,False)
             from .delivery import arrived
             arrived(db,side,notice)
         if notice and scalar(db,"SELECT reason FROM outbox WHERE id=? AND target=?",notice,side) == "smoke":
@@ -148,12 +147,7 @@ def handle(side, event, payload, lib=None):
         if event in ("UserPromptSubmit","PreInvocation") and not marker:
             from .intent import trigger
             command=trigger(db,side,message,payload)
-        info = hint(db,side,reset=reset,notice=notice,model_changed=changed)
-        if command:
-            if not info:
-                meta=get(db,"room")
-                info=f"[CDA4-CONTEXT] room={rid} ref={peer['ref']} epoch={meta['epoch']}。"
-            info+=" "+command
+        info=hint(db,side,reset=reset,notice=notice,model_changed=changed,command=command)
     if not info:
         return {}
     if side=="agy":

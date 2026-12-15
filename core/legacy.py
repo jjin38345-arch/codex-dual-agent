@@ -157,6 +157,11 @@ def call(lib,side,name,a,host_session=None):
         need(side=="agy","旧派单入口仅接受来自已配对 Antigravity 的请求，反向请用 room_task")
         text=a.get("promptText")
         if not text and a.get("promptFile"):
+            # The compatibility switch must not grant new project file access.
+            from .access import allow
+            with lib.connect(rid,False) as db:
+                allow(db,side)
+                need(get(db,"room")["epoch"]==a.get("epoch"),"绑定版本已变化")
             root=peers[side]["root"]
             p=checked(root,relative_to(a["promptFile"],root))
             need(p.is_file() and p.stat().st_size<450000 and p.suffix.lower() in (".txt",".md"),

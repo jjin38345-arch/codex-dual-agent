@@ -436,6 +436,9 @@ def configure_roots(lib,rid,a):
 
 
 def panel(lib, name, a):
+    if name in ("toolPreferences","setToolPreferences"):
+        from .mcp import preferences
+        return preferences(a if name=="setToolPreferences" else None)
     if name in ("editGet","editPreview","editSave","editCancel"):
         from .editing import edit
         return edit(lib,name,a)
@@ -474,7 +477,7 @@ def panel(lib, name, a):
         return maintenance(lib,name,a)
     if name=="list":
         from .spaces import catalog
-        return {"version":__version__,"rooms":catalog(lib),"data":str(lib.root),"spaceMenu":True}
+        return {"version":__version__,"rooms":catalog(lib),"data":str(lib.root),"spaceMenu":True,"toolPreferences":True}
     if name=="offer":
         return lib.offer(a["side"],a["session"])
     if name=="preview":

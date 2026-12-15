@@ -88,10 +88,11 @@ def trigger(db, side, message, payload):
     intent=parse(message)
     if not intent and re.fullmatch(r"(?:请)?(?:继续|恢复|接着)(?:执行|处理)?\s*(?:第\s*\d+\s*阶段|阶段\s*\d+)[。！! ]*",message.strip()):
         intent={"intent":"resume"}
-    if not intent:
+    solo=intent.get("intent")=="solo"
+    if get(db,"solo:"+side,False)!=solo:
+        put(db,"solo:"+side,solo)
+    if not intent or solo:
         return ""
-    if intent["intent"]=="solo":
-        return "本次仅由当前助手处理，不派单、不唤醒对端。"
     if get(db,"pendingEdit"):
         return "共享会话配置正在等待生效，不新建任务。请先完成当前步骤及文件交接。"
     if intent["intent"]=="resume":
@@ -103,5 +104,4 @@ def trigger(db, side, message, payload):
         from .agenda import begin
         t=begin(db,side,{"text":message},intent)
     put(db,"command:"+side,{"key":key,"task":t["id"],"at":now()})
-    return ("本轮已登记自主协作 "+t["id"]+"。先 room_context 获取增量，按 next 执行本人当前步骤，"
-            "禁止重复建单。等待别人的任务无需查询或转发。")
+    return "已登记自主协作 "+t["id"]+"。读 room_context，按 next 执行，不重复建单。"

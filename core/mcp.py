@@ -8,28 +8,28 @@ import sys
 import threading
 
 from . import __version__
-from .base import Problem, dumps, need
+from .base import Problem, atomic, dumps, home, need, read_json
 from .service import dispatch
 
 DEFAULTS = "room ref epoch"
 MUT = DEFAULTS + " requestId"
 TASK = MUT + " action task rev text"
 NAMES = {
-"room_pair":("打开本机面板、从当前聊天生成十分钟一次性配对码或检查配对状态。",
+"room_pair":("打开面板、生成配对码或查询配对。",
              "action session "+DEFAULTS,"panel code status"),
-"room_context":("首次收到 [CDA4] 用 notice，否则传 room 和 ref。handled 时停止。按 next 执行本端步骤，需要续读时传 page=nextPage。",
+"room_context":("取协作增量。通知传 notice，handled 即停。按 next 执行，page 续读。",
                 "room ref epoch notice task recover page",""),
-"room_search":("查可见历史。按 seq 及 offset 分段读，按 task、时间、来源或关键词搜索。",DEFAULTS+
+"room_search":("检索可见历史，按 seq、offset 读原文。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),
-"room_send":("发给对端，update 仅归档。需要答复用 question 或 review，回复用 reply 和对应的 replyTo 通知号。",MUT+" to text reason task rev replyTo",""),
-"room_task":("用户要求共同完成时用 collaborate。先查 next 避免重复。recover 恢复，decompose 用 steps 细化，修改传 task 和 rev。",
+"room_send":("对端消息。update 静默，question 提问，reply 用 replyTo。",MUT+" to text reason task rev replyTo",""),
+"room_task":("协作建单用 collaborate，recover 恢复，steps 拆解。",
              TASK+" lead owner parent goal constraints verification cost complex scopeChange steps",
              "collaborate recover decompose create status start assign transfer cancel retry replan"),
-"room_claim":("按项目相对路径领取或交接文件。多文件首选 action=batch、items 数组，每批 1–100 项，逐项指定 action 和 path。",
+"room_claim":("按相对路径管理文件。多文件用 batch 和 items。",
               MUT+" action task rev path base hash note draft sync items operation movedTo missing category","inspect claim renew commit release reconcile batch"),
-"room_report":("自主任务 submit 写证据 verification。复核先 assess，再 accept 或 rework，均传 text 与 verification。block 说明 cause。",
+"room_report":("报告、交付与复核。先 assess 再验收，须附 verification。",
                TASK+" differences cost risks verification cause","opinion propose start progress block support submit assess rework accept"),
-"room_control":("查看任务与能力，记录或撤回决定、暂停协作。用户审批、恢复、解绑只在面板进行。",
+"room_control":("查状态、报能力、记决策或暂停。审批仅限用户。",
                 MUT+" action task text decision model effort window vision web network write skills tools load environments environment",
                 "status decision invalidate pause profile"),
 "codex_doctor":("检查双端插件、Sidecar 和本地服务，不读取聊天。","codexHome sessionsDir",""),
@@ -57,9 +57,38 @@ ENUMS = {"to":["codex","agy"],"lead":["codex","agy"],"owner":["codex","agy"],
          "reason":["update","question","reply","review","blocked","request"]}
 
 
+def legacy_enabled():
+    """Shared by the two plugin adapters. Malformed preferences stay in core mode."""
+    path=home()/"tool-visibility.json"
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size>4096:
+            return False
+        prefs=read_json(path,{})
+        return isinstance(prefs,dict) and prefs.get("legacy") is True
+    except (OSError,ValueError):
+        return False
+
+
+def preferences(args=None):
+    if args is not None:
+        need(args.get("confirm") is True and type(args.get("legacy")) is bool,
+             "请在协作中心确认旧版工具设置。")
+        path=home()/"tool-visibility.json"
+        need(path.resolve()==path and not path.is_symlink(),"插件设置路径异常，未修改。")
+        atomic(path,dumps({"legacy":args["legacy"]}))
+    legacy=legacy_enabled()
+    return {"legacy":legacy,"count":len(NAMES) if legacy else len(CORE)}
+
+
+CORE=frozenset(name for name in NAMES if name.startswith("room_"))
+
+
 def tools():
+    legacy=legacy_enabled()
     result=[]
     for name,(description,fields,actions) in NAMES.items():
+        if name not in CORE and not legacy:
+            continue
         props={}
         for key in fields.split():
             typ=next((n for n,names in TYPES.items() if key in names.split()),"string")
@@ -122,6 +151,7 @@ def result(request,lib,side,session,app=None):
             if app and name in ("room_center","room_ui"):
                 return dict(out,result=app.handle(lib,name,a))
             need(name in NAMES and isinstance(a,dict),"工具名或参数无效")
+            need(name in CORE or legacy_enabled(),"旧版工具未启用。请在设置 → 协作与诊断中按需开启。")
             need(set(a).issubset(set(NAMES[name][1].split())),"传入了未定义的参数")
             resp=dispatch(lib,side,name,a,host_session=session)
             data={"content":[{"type":"text","text":dumps(resp)}],"isError":False}
@@ -140,7 +170,10 @@ def serve(lib,side):
     lock=threading.Lock()
 
     def answer(req):
-        if req.get("method")=="tools/call" and not os.getenv("CDA_OFFLINE") and req.get("params",{}).get("name")!="room_ui":
+        params=req.get("params")
+        name=params.get("name") if isinstance(params,dict) else None
+        if (req.get("method")=="tools/call" and isinstance(name,str) and not os.getenv("CDA_OFFLINE") and
+                (name in CORE or name=="room_center" or (name in NAMES and legacy_enabled()))):
             from .host import ensure_host
             try:
                 ensure_host(lib)

@@ -362,7 +362,8 @@ async function settingsPage(group=settingsGroup){
   document.querySelector('.top').hidden=true;
   $('compose').hidden=true;$('notice').hidden=true;$('filters').hidden=true;
   document.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('selected',b.dataset.tab===tab));
-  [sysInfo,updateInfo]=await Promise.all([api('storage'),api('updates')]);
+  let toolPrefs;
+  [sysInfo,updateInfo,toolPrefs]=await Promise.all([api('storage'),api('updates'),lib?.toolPreferences?api('toolPreferences'):null]);
   if(tab!=='settings')return;
   const s=sysInfo,u=updateInfo,c=u.candidate;
   const groups={storage:'本地存储',updates:'版本与更新',manage:'协作与诊断'};
@@ -386,6 +387,9 @@ async function settingsPage(group=settingsGroup){
     (u.job?.detail?setting('更新状态',u.job.detail,btn('group','刷新','updates')):'')+'</section>';
   const manage='<section class="settingslist" data-group="manage">'+
     setting('连接状态','核对客户端版本、消息通道及插件启用情况。',btn('doctor','连接诊断'))+
+    (toolPrefs?setting('旧版 MCP 工具','默认只提供 8 个协作工具。旧脚本需要 codex_* 时开启。两端重新加载后生效，命令行兼容入口始终保留。',
+      '<span class="minor" id="toolCount">'+toolPrefs.count+' 个工具</span>'+
+      '<label class="toggle"><input id="legacyTools" type="checkbox" aria-label="旧版 MCP 工具" '+(toolPrefs.legacy?'checked':'')+'><span></span></label>'):setting('旧版 MCP 工具','请重新加载 Dual Agent 后再设置。'))+
     setting('配对已有聊天','选择两个聊天，或在两侧分别生成一次性配对码。',btn('pair','新建配对')+btn('code','生成配对码'))+
     setting('管理配对','查看和取消当前配对，或从 v3 导入旧记录。',btn('oldPairs','管理配对'))+
     (rid&&room.state==='active'?setting('共享会话设置','调整配对、两端工作目录和协作权限。',btn('editRoom','编辑共享会话',rid)):'')+
@@ -404,6 +408,19 @@ async function settingsPage(group=settingsGroup){
   }
   filter('');
   $('filterSettings').oninput=e=>filter(e.target.value.trim());
+  const legacy=$('legacyTools');
+  if(legacy)legacy.onchange=async()=>{
+    const wanted=legacy.checked;
+    legacy.disabled=true;
+    try{
+      toolPrefs=await api('setToolPreferences',{legacy:wanted,confirm:true});
+      if(!legacy.isConnected)return;
+      legacy.checked=toolPrefs.legacy;
+      $('toolCount').textContent=toolPrefs.count+' 个工具';
+      inform('已保存。重新加载两端的 Dual Agent 后，客户端会刷新工具列表。');
+    }catch(error){legacy.checked=!wanted;inform(error.message)}
+    finally{legacy.disabled=false}
+  };
   $('channel').value=u.channel;
   $('channel').onchange=e=>setPrefs({channel:e.target.value}).catch(error=>inform(error.message));
   $('autoCheck').onchange=e=>setPrefs({autoCheck:e.target.checked}).catch(error=>inform(error.message));

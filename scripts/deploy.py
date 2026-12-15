@@ -226,7 +226,16 @@ class Install:
             runtime_call(info,"/runtime/shutdown")
             time.sleep(.8)
 
-    def install(self):
+    def install(self,plugin_only=False):
+        if plugin_only:
+            old_version=self.old.get("version","")
+            need(old_version.split(".")[:2]==VERSION.split(".")[:2] and
+                 (self.data/"registry.db").is_file() and self.local.is_file(),
+                 "仅插件更新要求本机已安装同一主次版本。")
+            for dest in (self.agypath,self.market/"plugins"/NAME):
+                need((dest/"core/schema.py").read_bytes().replace(b"\r\n",b"\n")==
+                     (SOURCE/"core/schema.py").read_bytes().replace(b"\r\n",b"\n"),
+                     "共享库结构发生变化，请使用普通升级。")
         self.prepare()
         if self.old:
             # Upgrade installed components only. Do not re-register the marketplace,
@@ -241,7 +250,9 @@ class Install:
                  "Antigravity 的插件已禁用，保持原设置")
             from core.maintenance import busy
             from core.store import Library
-            need(not busy(Library(self.data)),"协作正在进行，请在任务空闲时升级")
+            from core.upgrade import patch_in_use
+            check=patch_in_use if plugin_only else busy
+            need(not check(Library(self.data)),"协作正在进行，请在任务空闲时升级")
         key=time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
         backup=assert_under(self.backups/key,self.backups)
         stage=assert_under(self.app/"staging"/key,self.app)
@@ -261,10 +272,19 @@ class Install:
             cp(self.record,backup/"installed-before.json")
         previous["managedConfig"]=not bool(self.old)
         write_json(backup/"before.json",previous)
+        if plugin_only:
+            from core.upgrade import snapshot_guard
+            from core.host import owner
+            with owner(self.app/"maintenance.lock"),snapshot_guard(self.data,backup,plugin_only=True):
+                self.stop()
+                return self.apply(agy,market,previous,backup,key,plugin_only=True)
         self.stop()
         if self.old:
             from core.upgrade import snapshot
             snapshot(self.data,backup)
+        return self.apply(agy,market,previous,backup,key)
+
+    def apply(self,agy,market,previous,backup,key,*,plugin_only=False):
         changed=[]
         try:
             for name,dest,src,root in (("agy",self.agypath,agy,self.config/"plugins"),
@@ -287,11 +307,14 @@ class Install:
                 plugins=listing if isinstance(listing,list) else listing.get("plugins",[])
                 need(any(p.get("name")==NAME and p.get("version")==VERSION and p.get("enabled") for p in plugins),
                      "Antigravity 没有列出启用的 "+VERSION)
-            write_json(self.record,{"version":VERSION,"backup":key,"data":str(self.data),
+            write_json(self.record,{"version":VERSION,"backup":key,"data":str(self.data),"pluginOnly":plugin_only,
                 "agyHash":tree_sha(self.agypath),"marketHash":tree_sha(self.market),
                 "codexCache":plugin["installedPath"],"config":self.config_state()})
             from core.upgrade import repair
-            coverage=repair(Library(self.data))
+            if plugin_only:
+                coverage={"skipped":True,"added":0}
+            else:
+                coverage=repair(Library(self.data))
         except Exception:
             self.rollback(backup,changed)
             raise
@@ -340,11 +363,12 @@ class Install:
         need(previous["stamp"]==self.old["backup"],"回滚记录不匹配")
         need(self.config_state()==self.old["config"] or self.config_state()==previous["config"] or
              all(isinstance(v,dict) for v in self.config_state().values()),"插件配置已由外部调整，请核对")
-        self.stop()
-        from core.upgrade import restore_copy
+        from core.upgrade import patch_in_use, restore_copy
         from core.store import Library
         from core.maintenance import busy
-        need(not busy(Library(self.data)),"协作仍在工作或有待应用的编辑，请处理后再回滚")
+        check=patch_in_use if self.old.get("pluginOnly") and not restore_library else busy
+        need(not check(Library(self.data)),"协作仍在工作或有待应用的编辑，请处理后再回滚")
+        self.stop()
         restored=restore_copy(backup,self.data) if restore_library else None
         self.rollback(backup,["agy","market","config","registered"])
         if restored:
@@ -358,13 +382,16 @@ if __name__=="__main__":
     p.add_argument("action",choices=("install","uninstall"))
     p.add_argument("--lab",type=Path)
     p.add_argument("--data",type=Path)
+    p.add_argument("--plugin-only",action="store_true",help="Patch compatible plugin files without importing or changing room history")
     p.add_argument("--restore-library",action="store_true",help="Restore a verified upgrade snapshot to a separate folder on rollback")
     args=p.parse_args()
+    if args.plugin_only and args.action!="install":
+        p.error("--plugin-only requires install")
     if args.restore_library and args.action!="uninstall":
         p.error("--restore-library requires uninstall")
     try:
         app=Install(args.lab,args.data)
-        print(dumps(app.install() if args.action=="install" else app.uninstall(args.restore_library)))
+        print(dumps(app.install(args.plugin_only) if args.action=="install" else app.uninstall(args.restore_library)))
     except (Problem,OSError,ValueError,KeyError,subprocess.SubprocessError) as e:
         print("安装或回滚失败：" +str(e)[:440],file=sys.stderr)
         raise SystemExit(1)

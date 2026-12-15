@@ -125,6 +125,8 @@ class HistoryTest(RoomTest):
 
     def test_hooks_only_in_paired_chats(self):
         payload={"conversationId":self.ids["agy"],"modelName":"model-a","initialNumSteps":60}
+        self.assertFalse(handle("agy","PreInvocation",payload,self.lib))
+        self.call("codex","room_send",reason="question",text="有明确待办")
         first=handle("agy","PreInvocation",payload,self.lib)
         self.assertIn(self.refs["agy"],dumps(first))
         self.assertFalse(handle("agy","PreInvocation",payload,self.lib))
@@ -134,6 +136,7 @@ class HistoryTest(RoomTest):
         self.assertIn("injectSteps",after)
         newmodel=handle("agy","PreInvocation",dict(payload,modelName="new-model"),self.lib)
         self.assertIn("injectSteps",newmodel)
+        self.call("agy","room_send",reason="question",text="请协助复核")
         p={"session_id":self.ids["codex"],"model":"provider/gpt-6.3-astra"}
         handle("codex","PostCompact",p,self.lib)
         self.assertTrue(handle("codex","SessionStart",p,self.lib)["hookSpecificOutput"]["additionalContext"])

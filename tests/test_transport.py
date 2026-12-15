@@ -23,9 +23,10 @@ class TransportTest(RoomTest):
                                   input="".join(dumps(d)+"\n" for d in data),encoding="utf8",
                                   capture_output=True,check=True,**app_args())
             out={r["id"]:r["result"] for r in map(json.loads,result.stdout.splitlines())}
-            self.assertEqual(len(out[2]["tools"]),16)
+            self.assertEqual({t["name"] for t in out[2]["tools"]},mcp.CORE)
+            self.assertEqual(len(out[2]["tools"]),8)
             self.assertFalse(out[3]["isError"])
-            self.assertEqual(out[1]["serverInfo"]["version"],"4.3.0")
+            self.assertEqual(out[1]["serverInfo"]["version"],mcp.__version__)
 
     def test_native_and_cli_separation(self):
         app=AppView("agy")

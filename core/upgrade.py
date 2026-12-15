@@ -1,5 +1,5 @@
 """Verified snapshots and additive, archive-only repair for already authorized rooms."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import shutil
@@ -49,7 +49,33 @@ def copy_library(source, dest, manifest=None):
     return hashes
 
 
-def snapshot(data,backup):
+def patch_in_use(lib):
+    """A paused room preserves its task stages for resume. Do not change them.
+    Active execution, unconfirmed sends, edits and valid leases still block a patch.
+    """
+    from .base import scalar, database
+    with database(lib.index,write=False) as registry:
+        for table,where in (("pair_jobs","state NOT IN ('complete','dismissed','failed')"),
+                            ("edit_log","state IN ('switch','cleanup')")):
+            if scalar(registry,"SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",table):
+                if scalar(registry,"SELECT 1 FROM "+table+" WHERE "+where+" LIMIT 1"):
+                    return True
+    for record in lib.list():
+        with lib.connect(record["id"],False) as db:
+            meta=get(db,"room")
+            if meta.get("state") not in ("active","paused") or get(db,"pendingEdit"):
+                return True
+            if scalar(db,"SELECT 1 FROM outbox WHERE state IN ('waiting','sending','queued','received','uncertain') LIMIT 1"):
+                return True
+            if scalar(db,"SELECT 1 FROM files WHERE state='claimed' AND expires>? LIMIT 1",now()):
+                return True
+            if meta["state"]=="active" and scalar(db,"SELECT 1 FROM tasks WHERE stage='running' LIMIT 1"):
+                return True
+    return False
+
+
+@contextmanager
+def snapshot_guard(data,backup,*,plugin_only=False):
     lib=Library(data)
     freeze=data/".switching"
     need(not freeze.exists(),"已有共享库切换操作")
@@ -59,11 +85,19 @@ def snapshot(data,backup):
     except FileExistsError:
         raise Problem("共享库被占用，请稍后再试") from None
     try:
-        need(not busy(lib),"请等待任务和文件操作结束")
+        check=patch_in_use if plugin_only else busy
+        need(not check(lib),"请等待任务和文件操作结束")
         hashes=copy_library(data,backup/"library")
         atomic(backup/"library.json",dumps({"source":str(data),"hashes":hashes}))
+        need(not check(lib),"协作状态变化，请稍后再试。")
+        yield
     finally:
         freeze.unlink(missing_ok=True)
+
+
+def snapshot(data,backup):
+    with snapshot_guard(data,backup):
+        pass
 
 
 def restore_copy(backup,live):
