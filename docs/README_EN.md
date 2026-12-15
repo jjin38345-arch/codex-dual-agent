@@ -7,7 +7,7 @@
     <a href="#how-it-works">How it works</a> ·
     <a href="#features">Features</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.3/codex-dual-agent-4.3.3-windows.zip">Windows ZIP</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/codex-dual-agent-4.3.4-windows.zip">Windows ZIP</a> ·
     <a href="GUIDE.md">Guide (中文)</a> ·
     <a href="../README.md">简体中文</a>
   </p>
@@ -64,9 +64,9 @@ Check both plugin versions and explain how to open the panel and finish any pend
 
 ### Manual installation
 
-Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.3/codex-dual-agent-4.3.3-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.3/codex-dual-agent-4.3.3-windows.zip.sha256). Check the SHA-256 with `Get-FileHash`, extract the verified ZIP and double-click `Install.cmd`.
+Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/codex-dual-agent-4.3.4-windows.zip) and [checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/codex-dual-agent-4.3.4-windows.zip.sha256). Check the SHA-256 with `Get-FileHash`, extract the verified ZIP and double-click `Install.cmd`.
 
-After either installation method, reload both plugins and review the plugin hooks in Codex with `/hooks`. Keep both clients and plugins available. Open **协作中心** in the Antigravity sidebar.
+After either installation method, reload both plugins and review the plugin under **Settings → Hooks** in the Codex desktop app. The terminal client uses `/hooks`. Keep both clients and plugins available. Open **协作中心** in the Antigravity sidebar.
 
 ## Data and usage
 

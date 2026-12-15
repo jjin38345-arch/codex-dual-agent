@@ -113,7 +113,8 @@ def etag(lib,rid):
         draft=get(db,"pendingEdit",{})
         data = [current_seq(db),get(db,"room")["epoch"],get(db,"display",{}),draft.get("state"),draft.get("key"),
                 rows(db,"SELECT side,read_seq,hook_seen,last_sync FROM peers"),
-                scalar(db,"SELECT max(updated) FROM outbox"),bool(pulse(lib))]
+                scalar(db,"SELECT max(updated) FROM outbox"),bool(pulse(lib)),get(db,"repairGeneration"),
+                [get(db,"repair:"+s,{}).get("state") for s in SIDES]]
     return hashlib.sha256(dumps(data).encode()).hexdigest()[:16]
 
 

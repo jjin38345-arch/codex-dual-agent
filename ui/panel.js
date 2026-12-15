@@ -95,7 +95,7 @@ function dialog(title,html,ok='',action=null){
   closeFolders();
   releaseProjectListeners();
   $('ok').classList.remove('destructive');
-  $('dialog').classList.remove('pair-manager','creating','edit-view');
+  $('dialog').classList.remove('pair-manager','creating','edit-view','connection-check');
   $('dialogactions').querySelector('#regenerateRoom')?.remove();
   $('dialogbody').oninput=null;
   $('dialogactions').querySelector('[data-do="close"]').textContent='取消';
@@ -164,7 +164,11 @@ async function refresh(bottom=false){
   }
   if(tab==='settings')return;
   $('title').textContent=snap.name;
-  $('subtitle').textContent=({active:'已配对',paused:'已暂停',unbound:'已取消配对',archived:'已归档'})[room.state]+' · '+room.peers.reduce((n,p)=>n+p.synced,0)+' 条原生记录';
+  const channels=Object.values(room.connection?.channels||{});
+  const alert=room.connection?.bound===false||channels.some(c=>c.uncertain||c.waiting&&c.activity==='unknown')||!room.relay?.agentapi;
+  $('pairStatus').hidden=!['active','paused'].includes(room.state);
+  $('pairStatus').classList.toggle('attn',room.state==='active'&&alert);
+  $('subtitle').textContent=({active:!room.connection?.bound?'绑定待核对':alert?'已绑定 · 通道待核对':'已绑定',paused:'已暂停',unbound:'已取消配对',archived:'已归档'})[room.state]+' · '+room.peers.reduce((n,p)=>n+p.synced,0)+' 条原生记录';
   $('mode').value=room.mode;$('mode').disabled=room.state!=='active';
   $('modeBox').hidden=['archived','unbound'].includes(room.state);
   $('unarchive').hidden=room.state!=='archived';
@@ -207,15 +211,16 @@ function peerView(p){
     esc(p.model||'等待模型上报')+'</small><small>'+p.synced+' 条 · 已取至 #'+p.read_seq+'</small>'+
     '<small>最近原文　'+dt(p.lastVisible)+'</small><small>已核对 '+(p.volumes?.verified||0)+' / '+(p.volumes?.found||0)+' 份日志 · 待续读 '+(p.pendingContext||0)+'</small>'+
     '<small>最近钩子　'+dt(p.hook_seen)+'</small></div></div>'+
-    (gaps?'<div class="warning">日志缺口　'+esc(gaps)+'</div>':'');
+    (gaps?'<details class="log-gaps"><summary>日志提示 · '+p.gaps.length+' 项</summary><p>步骤编号不连续或内容截断，不能据此判断配对失败。</p>'+esc(gaps)+'</details>':'');
 }
 function summary(){
   const todo=room.tasks.filter(activeTask);
-  const events=room.outbox.slice(0,4);
+  const events=room.outbox.filter(m=>m.state!=='expired').slice(0,4);
+  const expired=room.outbox.filter(m=>m.state==='expired').length;
   return '<section class="sect"><div class="row"><h3>两端同步</h3>'+btn('syncInfo','详情','','link')+'</div>'+room.peers.map(peerView).join('')+'</section>'+
     '<section class="sect"><div class="row"><h3>当前分工 · '+todo.length+'</h3>'+btn('tasks','查看全部','','link')+'</div>'+
     (todo.slice(0,4).map(t=>'<button class="taskmini" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage==='waiting'?'待前置':t.stage)+'　'+names[t.owner]+'<span>'+esc(t.text)+'</span></button>').join('')||'<p class="minor">没有未完成的分工</p>')+'</section>'+
-    '<section class="sect"><h3>投递记录</h3>'+(events.map(m=>'<div class="row minor">'+names[m.target]+' '+tag(m.displayState||m.state)+(m.taskState?' '+tag(m.taskState):'')+'</div><div class="minor">'+esc(m.detail)+'</div>').join('<br>')||'<p class="minor">暂无通知</p>')+'</section>';
+    '<section class="sect"><h3>投递记录</h3>'+(events.map(m=>'<div class="row minor">'+names[m.target]+' '+tag(m.displayState||m.state)+(m.taskState?' '+tag(m.taskState):'')+'</div><div class="minor">'+esc(m.detail)+'</div>').join('<br>')||'<p class="minor">暂无通知</p>')+(expired?btn('syncInfo','查看已失效的 '+expired+' 条记录','','link'):'')+'</section>';
 }
 function message(m){
   const source=m.kind==='user'?'panel':m.source;
@@ -271,11 +276,14 @@ function overview(){
   const delays=room.outbox.filter(o=>['waiting','uncertain','queued'].includes(o.state));
   const alerts=room.peers.some(p=>p.gaps.length);
   const cluster=room.peers.slice().reverse().map(p=>{
-    const recent=Date.now()/1000-p.hook_seen<180;
-    const ready=p.side==='agy'?!!room.relay.agentapi:recent;
-    return '<button class="endpoint" data-do="syncInfo">'+avatar(p.side)+'<div><strong>'+names[p.side]+'</strong> <small>'+esc(p.model||'待上报模型')+'</small>'+
+    const c=room.connection?.channels[p.side];
+    const stopped=room.state!=='active',offline=p.side==='agy'&&!room.relay?.agentapi;
+    const ready=!stopped&&!offline&&c?.contextCurrent&&!c?.uncertain&&!c?.waiting&&!c?.inFlight&&!c?.outstanding&&!['pending','hinted'].includes(c?.repair);
+    const status=stopped?(room.state==='paused'?'已暂停':'未启用'):offline?'通道未连接':ready?'已取上下文':
+      c?.uncertain||c?.inFlight||c?.outstanding?'等待回执':c?.waiting&&c?.activity==='busy'?'本轮合并':c?.waiting?'未投递':'待确认';
+    return '<button class="endpoint" data-do="pairCheck">'+avatar(p.side)+'<div><strong>'+names[p.side]+'</strong> <small>'+esc(p.model||'待上报模型')+'</small>'+
       '<div class="minor">已同步 '+p.synced+' 条 · 已取至 #'+p.read_seq+'</div></div><small class="state"><span class="dot '+(ready?'':'alert')+'"></span>'+
-      (ready?'已连接':p.side==='agy'?'通知待连接':'等待钩子')+'</small></button>';
+      status+'</small></button>';
   }).join('');
   const tasks=pending.slice(0,4).map(t=>'<button class="todo" data-do="focus" data-key="'+esc(t.id)+'">'+tag(t.stage==='waiting'?'待前置':t.stage)+
     '<span>'+esc(t.text)+'</span><small>'+names[t.owner]+'</small><b>›</b></button>').join('');
@@ -434,6 +442,98 @@ async function viewTab(next){
   if(next==='history')return historyPage();
   tab=next;render(true);
 }
+let pairRun=0,pairReport=null;
+const connectionLabel={idle:'空闲',busy:'工作中',unknown:'忙闲未知'};
+function pairingHeadline(d){
+  if(d.state==='archived'||d.state==='unbound')return ['muted','当前未启用配对','原记录保留。如需重新绑定，请从管理配对进入。'];
+  if(!d.bound||d.conflict)return ['warn','配对记录不一致','请在编辑共享会话中核对原生聊天编号。已停止自动修复。'];
+  if(d.state==='paused')return ['muted','配对保留 · 已暂停','检测未恢复任务。由你点击「恢复」后，插件会在原聊天重新核对上下文。'];
+  if(d.edit)return ['warn','已绑定 · 编辑待生效','请先完成当前步骤或撤回编辑，再修复连接。'];
+  const channels=Object.values(d.channels);
+  if(d.codex.hooks.state!=='trusted'||!d.relay.ready||channels.some(c=>c.syncWarning||!c.logs.verified||c.logs.verified<c.logs.found))
+    return ['warn','已绑定 · 通道待核对','两端编号一致。请查看下方需要处理的项目。'];
+  if(channels.some(c=>c.uncertain||c.outstanding||c.inFlight||c.waiting))
+    return ['warn','已绑定 · 有待办未获取','已有提醒会合并。检查不会发送测试消息，也不会重复投递。'];
+  if(channels.some(c=>!c.contextCurrent||['pending','hinted'].includes(c.repair)))
+    return ['muted','已绑定 · 等待原聊天确认','双方均在当前配对下获取上下文后，才会显示双端已确认。'];
+  return ['ok','已绑定 · 双端已确认','两个原聊天均已获取本配对版本的上下文。此项不代表任务已完成。'];
+}
+function pairSide(d,side){
+  const c=d.channels[side],log=c.logs,hook=d.codex.hooks,notes=[];
+  const line=(title,value,bad=false)=>'<div class="check-line"><span>'+esc(title)+'</span><b'+(bad?' class="check-attn"':'')+'>'+esc(value)+'</b></div>';
+  const hooks={trusted:'已信任',disabled:'有开关关闭',review:'待审阅',partial:'未全部加载',missing:'未加载',unknown:'未能读取'};
+  const active=d.state==='active';
+  const label=c.repair==='pending'?'等待下一轮':c.repair==='hinted'?'已提示，待获取':c.contextCurrent?'已获取':'未确认';
+  const delayed=c.uncertain?'投递结果待核实':c.inFlight||c.outstanding?'等待原生回执':c.waiting?
+     (c.activity==='busy'?'本轮静默合并':c.activity==='unknown'?'未发送，待核实':'等待合并投递'):'无待办';
+  if(side==='codex'){
+    if(hook.state==='review'||hook.state==='disabled')notes.push('在 Codex 桌面端「设置 → 钩子 → 双向协作」审阅或启用。仅终端版使用 /hooks。');
+    if(['missing','partial','unknown'].includes(hook.state))notes.push('请打开原项目，检查 Codex 中的插件与钩子是否已加载。');
+    if(d.codex.differentRoot)notes.push('聊天目录与协作目录不同。请核对范围，插件不会修改项目。');
+    if(d.codex.thread==='unknown')notes.push('原生线程接口未确认，日志仅作同步依据。');
+  }else{
+    if(!d.relay.ready)notes.push((d.relay.version?'当前通道 v'+d.relay.version+'。':'')+'请在 Antigravity 重新加载本插件，检查协作中心能否打开。');
+    if(c.probe==='mismatch')notes.push('宿主返回了其他聊天，请核对原生编号。');
+  }
+  if(!log.verified||log.verified<log.found||c.syncWarning)notes.push('部分记录暂不可读，请在原客户端打开这个聊天后重新检测。');
+  if(c.prior)notes.push('曾提交的旧提醒已失效。若原生队列仍显示，可忽略。');
+  if(active&&c.uncertain)notes.push('请核对原聊天的回执。结果不明时不会自动重发。');
+  if(active&&c.waiting&&c.activity==='unknown')notes.push('无法核实忙闲。优先在原聊天继续，避免重复打断。');
+  if(active&&!c.contextCurrent&&!c.waiting)notes.push('等待原聊天在本次配对中获取上下文。');
+  return '<section class="check-side"><header>'+avatar(side)+'<div><strong>'+names[side]+'</strong><small>'+esc(c.short)+'</small></div><span class="check-activity">'+
+    (active?connectionLabel[c.activity]:'已暂停')+'</span></header>'+
+    (side==='codex'?line('钩子',hooks[hook.state]+(hook.count?' · '+hook.enabled+'/'+hook.count:''),hook.state!=='trusted'):
+    line('消息通道',d.relay.ready?'已连接':d.relay.online?'待就绪':'未连接',!d.relay.ready))+
+    line('日志核验',(log.verified||0)+' / '+(log.found||0)+' 份',!log.verified||log.verified<log.found)+
+    line('最近钩子',dt(c.hook))+
+    line('当前上下文',active?label:'暂停获取',active&&!c.contextCurrent)+
+    (c.contextAt&&c.contextCurrent?line('最近获取',dt(c.contextAt)):'')+
+    line('投递',delayed+(c.waiting?' · '+c.waiting+' 条待发':''),!!c.uncertain||!!c.waiting&&c.activity==='unknown')+
+    notes.map(x=>'<p class="check-note">'+esc(x)+'</p>').join('')+
+    (c.manual?btn('confirmOnce','核对待办 #'+c.manual.seq,side,'link'):'')+'</section>';
+}
+function showPairReport(d){
+  pairReport=d;
+  const [tone,title,why]=pairingHeadline(d);
+  const added=Object.values(d.repairResult||{}).reduce((n,r)=>n+r.added,0);
+  const pending=Object.values(d.repairResult||{}).some(r=>r.pending);
+  const result=d.repairResult?'<p class="check-result" role="status">'+(pending?'部分日志仍待核对。':'已重新核对本地同步。')+
+    '补入 '+added+' 条记录。已保留原任务、已读位置和权限。'+
+    (Object.values(d.channels).some(c=>c.repair==='pending')?'请在原聊天继续。下一轮触发钩子时会刷新连接提示。':'')+'</p>':
+    d.allowed?'<p class="check-result" role="status">已允许 '+names[d.allowed]+' 在 30 秒内尝试投递一次。实际状态以回执为准。</p>':'';
+  const html='<div class="check-name">'+esc(d.name)+' · '+dt(d.at)+'</div><section class="check-banner '+tone+'"><strong>'+title+'</strong><p>'+why+'</p></section>'+result+
+    (d.bound?'<div class="check-grid">'+pairSide(d,'codex')+pairSide(d,'agy')+'</div>':'')+
+    (d.canRepair?'<p class="hint">一键修复会重新核对本地日志，刷新失效的协作提示。不会更换聊天、修改钩子信任或发送测试指令。</p>':'')+
+    '<div class="check-actions">'+btn('pairCheck','重新检测',d.room)+(d.canRepair?btn('pairRepair','一键修复',d.room,'primary'):'')+btn('close','关闭')+'</div>';
+  dialog('检测配对',html);
+  $('dialog').classList.add('connection-check');
+}
+async function checkPair(id,op='pairCheck',extra={}){
+  if(!id)return;
+  const n=++pairRun,d=pairReport;
+  const read=op==='pairCheck';
+  if(!read&&(!d||d.room!==id||!d.canRepair))throw new Error('请重新检测当前配对。');
+  const a=read?{room:id}:{room:id,epoch:d.epoch,confirm:true,proof:d.proof,...extra};
+  dialog('检测配对','<p class="check-loading" role="status">'+(read?'正在核对原生聊天、钩子和投递记录…':op==='pairRepair'?'正在核对历史和连接提示…':'正在核实待办…')+'</p>');
+  $('dialog').classList.add('connection-check');
+  try{
+    const result=await api(op,a);
+    if(n!==pairRun||!$('dialog').open||!$('dialog').classList.contains('connection-check'))return;
+    showPairReport(result);
+    if(rid===id&&!read)await refresh().catch(()=>inform('操作已记录，请刷新面板查看最新状态。'));
+  }catch(err){
+    if(n!==pairRun||!$('dialog').open||!$('dialog').classList.contains('connection-check'))return;
+    dialog('检测配对','<p>'+esc(err.message)+'</p><div class="check-actions">'+btn('pairCheck','重新检测',id)+btn('close','关闭')+'</div>');
+  }
+}
+function confirmOnce(side){
+  const d=pairReport,c=d?.channels[side]?.manual;
+  if(!c)throw new Error('请重新检测配对。');
+  dialog('确认原聊天空闲','<p>仅在你已核实 '+names[side]+' 原聊天空闲时继续。将允许投递已有待办 #'+c.seq+'，其余待办合并获取。这可能启动一个模型回合。</p>'+
+    '<p class="hint">仅本次有效，30 秒后过期。若状态变化或已有回执，插件会停止这次尝试。</p>',
+    '已确认空闲，投递一次',()=>checkPair(d.room,'pairDeliver',{side,idleConfirmed:true,stamp:c.stamp}));
+}
+
 function syncInfo(){
   dialog('同步与投递',room.peers.map(p=>'<section class="sect">'+peerView(p)+
     '<p class="minor">'+esc(p.adapter||'等待读取')+' · '+dt(p.last_sync)+'</p><p class="minor">'+esc(p.problem)+'</p>'+
@@ -481,7 +581,7 @@ async function managePairs(notice=''){
   const live=active.map(p=>'<section class="pair-row active-pair"><div class="pair-leading"><div class="pair-titleline"><strong>'+
       esc(p.name)+'</strong><span class="pair-state '+(p.state==='active'?'paired':'idle')+'">'+
       (p.state==='active'?'已配对':'已暂停')+'</span></div>'+pairNames(p)+'</div><div class="actions">'+
-      (p.id===rid?'':btn('openPaired','打开',p.id,'link'))+btn('editRoom','编辑',p.id,'link')+btn('unbind','取消配对',p.id,'quiet unlink')+'</div></section>').join('');
+      (p.id===rid?'':btn('openPaired','打开',p.id,'link'))+btn('pairCheck','检测配对',p.id,'link')+btn('editRoom','编辑',p.id,'link')+btn('unbind','取消配对',p.id,'quiet unlink')+'</div></section>').join('');
   const legacyRow=(p,i)=>{
     const state=p.bound?'新版已配对':({occupied:'聊天已在其他配对中',legacy:'未导入',unbound:'已取消配对',archived:'已归档'})[p.state]||'未导入';
     const name=active.find(row=>row.id===p.bound)?.name||p.name||'旧版记录 '+(i+1);
@@ -542,6 +642,8 @@ async function confirmUnpair(id,fromManager=false){
 }
 
 async function action(op,key){
+  if(op==='pairCheck'||op==='pairRepair')return checkPair(key||rid,op);
+  if(op==='confirmOnce')return confirmOnce(key);
   if(op==='editRoom')return editRoom(key||rid);
   if(op==='oldPairs')return managePairs();
   if(op==='deleteOldPair')return removeOldPair(key);
@@ -680,7 +782,7 @@ async function action(op,key){
   if(op==='doctor'){
     const d=await api('doctor');
     const status=v=>v?'已就绪':'待连接';
-    return dialog('本机诊断','<p>Dual Agent　'+esc(d.version)+'</p><p>Python　'+esc(d.python)+'　SQLite　'+esc(d.sqlite)+'</p>'+
+    return dialog('本机诊断',(rid&&['active','paused'].includes(room?.state)?btn('pairCheck','检测当前配对',rid):'')+'<p>Dual Agent　'+esc(d.version)+'</p><p>Python　'+esc(d.python)+'　SQLite　'+esc(d.sqlite)+'</p>'+
       '<div class="card">Codex 插件　'+status(d.codexInstalled)+'<br>Codex 接口　'+status(d.codexCli)+
       '<br>Antigravity 插件　'+esc(d.agyVersion||'未找到')+'<br>Sidecar　'+status(d.sidecarOnline)+
       '<br>消息通道　'+status(d.agentapi)+'</div><p class="minor">'+esc(d.hint)+'</p>');
@@ -760,6 +862,10 @@ $('message').onsubmit=async e=>{
   e.preventDefault();if(busy||!$('text').value.trim())return;
   busy=true;$('send').disabled=true;
   try{
+    if($('target').value==='both'&&/^(?:请)?(?:是否(?:已|已经)?成功配对|配对成功了吗|检测配对|检查配对|配对是否成功)[？?。！!]*$/.test($('text').value.trim())){
+      $('text').value='';
+      return await checkPair(rid);
+    }
     const result=await mutate('room_send',{text:$('text').value,to:$('target').value});
     $('text').value='';render(true);
     if(result.spec&&taskSpec(result).auto)await viewTab('auto');
@@ -902,7 +1008,7 @@ function openSpaceMenu(id,opener,point){
   const menu=$('spaceMenu');
   const item=(op,name,key,icon=op)=>'<button type="button" role="menuitem" aria-label="'+esc(name)+'" data-space-action="'+op+'" class="'+(op==='delete'?'danger':'')+'">'+glyph(icon)+'<span>'+name+'</span>'+(key?'<kbd>'+key+'</kbd>':'')+'</button>';
   const inArchive=r.state==='archived';
-  menu.innerHTML=(r.state==='deleting'?item('delete','重试永久删除',''):(r.active?item('editRoom','编辑共享会话','','rename'):'')+item('rename','重命名','R')+
+  menu.innerHTML=(r.state==='deleting'?item('delete','重试永久删除',''):(r.active?item('pairCheck','检测配对','','pulse')+item('editRoom','编辑共享会话','','rename'):'')+item('rename','重命名','R')+
     (inArchive?'':item('pin',r.pinned?'取消置顶':'置顶','P',r.pinned?'unpin':'pin'))+
     item('unread',r.unread?'标记为已读':'标记为未读','U',r.unread?'read':'unread')+
     '<hr>'+item('copy','复制会话名','')+item('export','导出共享记录','')+'<hr>'+
@@ -923,6 +1029,7 @@ async function reloadSpacesAfter(id){
 }
 async function spaceAction(op,r){
   if(!r)throw new Error('请刷新列表后重试。');
+  if(op==='pairCheck')return checkPair(r.id);
   if(op==='editRoom')return editRoom(r.id);
   if(op==='unbind')return confirmUnpair(r.id);
   const label='<strong class="target-name">'+esc(r.name)+'</strong>';

@@ -328,7 +328,7 @@ class Install:
             self.rollback(backup,changed)
             raise
         return {"installed":VERSION,"history":coverage,"backup":str(backup),"data":str(self.data),"codex":plugin["installedPath"],
-                "antigravity":str(self.agypath),"next":"在客户端重新加载插件并审阅 Codex /hooks。"}
+                "antigravity":str(self.agypath),"next":"在客户端重新加载插件，并到 Codex 桌面端「设置 → 钩子」审阅双向协作插件。"}
 
     def rollback(self,backup,changed):
         previous=load(backup/"before.json")

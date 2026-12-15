@@ -258,6 +258,10 @@ def control(db, actor, a):
             db.execute("UPDATE peers SET ref=? WHERE side=?", ("cda4_"+token(18),s))
     put(db,"room",meta)
     if action=="resume":
+        # Earlier capabilities were invalidated on pause. Recover on the next real turn.
+        for side in SIDES:
+            put(db,"recover:"+side,True)
+            put(db,"hinted:"+side,0)
         from . import agenda
         for t in rows(db,"SELECT * FROM tasks WHERE parent='' AND stage NOT IN ('cancelled','accepted')"):
             if agenda.auto(t):

@@ -27,4 +27,4 @@ def doctor(lib):
         "agyHooks":bool(hooks),"sidecarConfigured":sidecars.get("codex-dual-agent/room",{}).get("enabled",False),
         "sidecarOnline":bool(relay),"agentapi":relay.get("agentapi",False),
         "data":str(lib.root),"activeRooms":len(lib.list()),
-        "hint":"安装不等于已授权。请在 Codex /hooks 审阅插件，实际就绪以配对会话的钩子和回执为准。"}
+        "hint":"安装不等于已授权。请在 Codex 桌面端「设置 → 钩子」审阅双向协作插件，实际就绪以配对会话的钩子和回执为准。"}

@@ -543,3 +543,42 @@ button.regenerate-room{margin:4px 0 0;padding-left:0}
 @media(forced-colors:active){
  #dialogbody .path-control:focus-within,#folderChoices .cursor{outline:2px solid Highlight}
 }
+
+/* A binding, a current context and a transport receipt have separate lifetimes. */
+#pairStatus.attn{color:var(--gold);background:var(--warn);border-color:transparent}
+#pairStatus.attn::before{content:"";display:inline-block;width:6px;height:6px;vertical-align:3px;border-radius:50%;background:currentColor;margin-right:6px}
+.log-gaps{margin:6px 0 12px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.log-gaps summary{cursor:pointer;color:var(--gold);padding:3px 0}
+.log-gaps p{margin:4px 0}
+#dialog.connection-check{width:min(690px,95vw);padding:22px 24px 14px}
+#dialog.connection-check .dialogtop{margin-bottom:0}
+#dialog.connection-check #dialogerror:empty{margin:0}
+.check-name{font-size:13px;color:var(--muted);margin:3px 0 15px;overflow-wrap:anywhere}
+.check-banner{border-radius:12px;background:var(--side);padding:13px 16px;line-height:1.6}
+.check-banner.ok{background:var(--wash);color:var(--green)}
+.check-banner.warn{background:var(--warn);color:var(--gold)}
+.check-banner p{font-size:13px;margin:3px 0 0}
+.check-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.check-side{padding:15px;border:1px solid var(--line);border-radius:14px;min-width:0}
+.check-side header{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+.check-side header strong{font-size:14px}
+.check-side header small{display:block;font-size:11px;line-height:1.3}
+.check-activity{margin-left:auto;font-size:12px;color:var(--muted);white-space:nowrap}
+.check-line{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:4px 0;line-height:1.6;text-align:right}
+.check-line span{color:var(--muted);white-space:nowrap}
+.check-line b{font-weight:550;font-variant-numeric:tabular-nums}
+.check-line .check-attn{color:var(--gold)}
+.check-note{margin-top:9px;font-size:12px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+.check-side .link{padding:4px 0;margin-top:7px}
+.check-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:14px 0 3px}
+.check-actions button:first-child{margin-right:auto}
+.check-result,.check-loading{padding:10px 0 0;font-size:13px;color:var(--green)}
+@media(max-width:640px){
+ #dialog.connection-check{padding:15px}
+ .check-grid{grid-template-columns:minmax(0,1fr);gap:8px}
+ .check-side{padding:12px}
+ .check-actions button{padding:6px 9px}
+ .check-actions{position:sticky;bottom:-16px;padding:10px 0;background:var(--bg);border-top:1px solid var(--line)}
+ #app .top #pairStatus{padding:6px;font-size:12px}
+}
+@media(max-width:440px){#app .top #pairStatus.attn::before{display:none}#app .top .project{max-width:32%}}

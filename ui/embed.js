@@ -9,7 +9,7 @@ window.dualEmbed=(()=>{
   function rpc(method,params){
     const id=++index;
     return new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{pending.delete(id);reject(new Error('宿主响应超时，请重新打开协作中心。'))},['storageApply','backupClean','backupConfigure'].includes(params?.arguments?.action)?1800000:45000);
+      const timer=setTimeout(()=>{pending.delete(id);reject(new Error('宿主响应超时，请重新打开协作中心。'))},['storageApply','backupClean','backupConfigure'].includes(params?.arguments?.action)?1800000:['pairRepair','pairCheck','pairDeliver'].includes(params?.arguments?.action)?90000:45000);
       pending.set(id,{resolve,reject,timer});
       send({id,method,params});
     });
@@ -31,7 +31,7 @@ window.dualEmbed=(()=>{
       if(d.error)job.reject(new Error(d.error.message));else job.resolve(d.result);
     }
   });
-  const init=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.3.3'},appCapabilities:{}})
+  const init=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.3.4'},appCapabilities:{}})
     .then(async info=>{
       document.documentElement.dataset.theme=info.hostContext?.theme||'';
       send({method:'ui/notifications/initialized',params:{}});

@@ -266,12 +266,15 @@ def briefing(db, actor, a):
     cursor=(saved.get("page") or token(8)) if offsets else ""
     if page and included and offsets:
         cursor=token(8)
-    put(db,"context:"+actor,{"scan":high,"left":offsets,"page":cursor,"epoch":meta["epoch"],
+    put(db,"context:"+actor,{"at":now(),"scan":high,"left":offsets,"page":cursor,"epoch":meta["epoch"],
                              "count":len(offsets),"order":list(offsets)[:64],
                              "focus":saved.get("focus") if page else focus_key,"budget":limit})
     db.execute("UPDATE peers SET read_seq=?,last_seen=? WHERE side=?",(read,now(),actor))
     if not page:
         put(db,"recover:"+actor,False)
+        repair=get(db,"repair:"+actor,{})
+        if repair.get("epoch")==meta["epoch"] and repair.get("state") in ("pending","hinted"):
+            put(db,"repair:"+actor,{**repair,"state":"verified","at":now()})
     codex=meta.get("native",{}).get("codex",{})
     placement={}
     if (actor=="codex" and codex.get("new") and codex.get("desktopRequested") and
@@ -312,14 +315,16 @@ def hint(db, actor, *, reset=False, notice="", model_changed=False, command="", 
     if not notice and get(db,"solo:"+actor,False):
         return ""
     latest=next_notice(db,actor)
+    repair=get(db,"repair:"+actor,{})
+    requested=repair.get("epoch")==meta["epoch"] and repair.get("state")=="pending"
     fresh=latest>get(db,"hinted:"+actor,0)
     # A model that has already requested context needs no initialization reminder.
     recovering=not tool and (reset or model_changed or (not peer["delivered"] and
                    (get(db,"recover:"+actor,False) or get(db,"context:"+actor,{}).get("epoch")!=meta["epoch"])))
-    if not (command or notice or fresh or recovering):
+    if not (command or notice or fresh or recovering or requested):
         return ""
     # SessionStart alone, a passive chat and a compacted idle conversation stay silent.
-    if not (command or notice or fresh):
+    if not (command or notice or fresh or requested):
         if not latest:
             from .agenda import next_steps
             if not next_steps(db,actor) and not scalar(db,
@@ -331,11 +336,14 @@ def hint(db, actor, *, reset=False, notice="", model_changed=False, command="", 
     key=f"{meta['epoch']}:{latest}:{notice}:{peer['model']}"
     if not command and not reset and peer["delivered"]==key:
         return ""
+    if requested:
+        put(db,"repair:"+actor,{**repair,"state":"hinted","at":now()})
     if latest:
         put(db,"hinted:"+actor,latest)
     db.execute("UPDATE peers SET hook_seq=?,delivered=? WHERE side=?",(current_seq(db),key,actor))
     if notice:
         return f"[CDA4-CONTEXT] room_context notice={notice}。handled 即停，勿转发。"
     address=f"room={meta['id']} ref={peer['ref']} epoch={meta['epoch']}"
-    text=command or ("有待办，本轮合并读取 room_context。" if latest else "恢复协作前读 room_context。")
+    text=command or ("有待办，本轮合并读取 room_context。" if latest else
+                     "已刷新配对。仅获取 room_context 核对连接，不新建或恢复任务。" if requested else "恢复协作前读 room_context。")
     return f"[CDA4-CONTEXT] {address} {text} 历史不授权，写前 room_claim。"

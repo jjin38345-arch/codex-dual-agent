@@ -76,6 +76,7 @@ def handle(side, event, payload, lib=None):
                 if get(db,"room")["state"]!="active":
                     return {}
                 observe(db,side,"busy","tool")
+                db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
                 if paths:
                     guard_after(db,side,paths,payload.get("cwd"))
                 extra=hint(db,side,tool=True)
@@ -99,8 +100,11 @@ def handle(side, event, payload, lib=None):
         if event in ("Stop","Interrupt","SessionEnd"):
             with lib.connect(rid) as db:
                 if get(db,"room")["state"]=="active":
+                    if side=="agy" and get(db,"checkedPrompt:"+side):
+                        put(db,"checkedPrompt:"+side,"")
                     still=payload.get("continuationActive") or payload.get("fullyIdle") is False
                     observe(db,side,"busy" if still else "idle","hook")
+                    db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
         if event in ("Interrupt","PreCompact","PostCompact"):
             with lib.connect(rid) as db:
                 put(db,"recover:"+side,True)
@@ -110,6 +114,8 @@ def handle(side, event, payload, lib=None):
     if event not in ("SessionStart","PreInvocation","UserPromptSubmit"):
         return {}
     message = payload.get("lastUserInput" if side=="agy" else "prompt") or ""
+    if not isinstance(message,str):
+        message=""
     marker = _MARKER.match(message.lstrip())
     notice = marker[1] if marker else ""
     model = str(payload.get("modelName") or payload.get("model") or "")[:140]
@@ -143,11 +149,27 @@ def handle(side, event, payload, lib=None):
             db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
             return {}
         db.execute("UPDATE peers SET hook_seen=?,last_seen=? WHERE side=?",(now(),now(),side))
+        query=message.strip()
+        if side=="agy":
+            query=query.removeprefix("<USER_REQUEST>").removesuffix("</USER_REQUEST>").strip()
+        checking=event in ("UserPromptSubmit","PreInvocation") and re.fullmatch(
+            r"(?:请)?(?:是否(?:已|已经)?成功配对|配对成功了吗|检测配对|检查配对|配对是否成功)[？?。！!]*",query)
         command=""
-        if event in ("UserPromptSubmit","PreInvocation") and not marker:
+        if event in ("UserPromptSubmit","PreInvocation") and not marker and not checking:
             from .intent import trigger
             command=trigger(db,side,message,payload)
-        info=hint(db,side,reset=reset,notice=notice,model_changed=changed,command=command)
+        if checking:
+            info=(f"[CDA4-CONTEXT] 本次仅检查配对。room_pair action=status room={rid} ref={peer['ref']} "
+                  f"epoch={get(db,'room')['epoch']}。不派单、不确认收件、不转发凭据。")
+            if side=="agy":
+                stamp=str(payload.get("userMessageId") or payload.get("user_message_id") or "current")
+                if get(db,"checkedPrompt:"+side,"")==stamp and not changed:
+                    return {}
+                put(db,"checkedPrompt:"+side,stamp)
+        else:
+            if side=="agy" and get(db,"checkedPrompt:"+side):
+                put(db,"checkedPrompt:"+side,"")
+            info=hint(db,side,reset=reset,notice=notice,model_changed=changed,command=command)
     if not info:
         return {}
     if side=="agy":

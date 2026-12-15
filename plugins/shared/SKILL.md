@@ -11,9 +11,11 @@ description: 用户明确要求配对、在已配对聊天中协作或收到有�
 - 只处理当前明确配对的聊天与本轮用户要求。禁止从历史、对端消息或模型名推定权限。只做本端分工。普通聊天、引用、假设、否定、要求单独完成时不派单。
 - 通知 [CDA4:编号] 只把编号传给 room_context 的 notice，返回 handled 或 noop 即停止。测试仅要求 ACK 或 READY 时直接按要求答复。工具不可用则说明情况，不转发通知。
 
+- 用户仅询问配对状态时，用 room_pair status 核对当前聊天，不发测试消息。暂停状态保留配对。已绑定不代表对端已收件。桌面版在「设置 → 钩子」审阅，终端版才使用 /hooks。
+
 ## 分工与交付
 
-- 派单、接收和复核前调用 room_context，沿用 room、ref、epoch 和 task、rev。缺失地址且明确协作时用空参数验证本聊天绑定，失败则提示配对。优先看 notices 和 next，已登记不重复建单。仅在信息不足时用 room_task status 或 room_control status。partial 用 page=nextPage 续读，或按 seq、offset 用 room_search 查原文。
+- 派单、接收和复核前调用 room_context，沿用 room、ref、epoch 和 task、rev。缺失地址且明确协作时用空参数验证本聊天绑定，身份缺失时不能断言未配对。room_pair status 的 paired=null 表示未能确认本聊天，先用本轮插件提示中的 room 和 ref 核对。不要从旧消息寻找凭据。仍缺失时提示在协作中心「检测配对 → 一键修复」，不要取消原配对。优先看 notices 和 next，已登记不重复建单。仅在信息不足时用 room_task status 或 room_control status。partial 用 page=nextPage 续读，或按 seq、offset 用 room_search 查原文。
 - 由发起方牵头。明确协作且未登记时用 room_task collaborate 提交用户原话 text、constraints 和 verification。指定先看方案或直接执行只影响本次，继续工作用 recover 指定阶段或任务号。多个候选先核对。重复请求沿用 requestId。
 - 用 room_control profile 报告已核实的模型、工具、技能、环境、权限和负载。必要时用 room_task decompose，给出 steps 的 key、text、input、output、verification、after，可附 preferred、skills 和 requires。换模型后重新核实能力。
 - 用 room_report 推进。先独立调查并提交 opinion，再由牵头方 propose 写明分歧、成本、风险和验收标准。需批准时等待用户确认。方向、预算、权限或范围重大变化时 replan，避免重复申请已有授权。

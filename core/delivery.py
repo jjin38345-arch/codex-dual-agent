@@ -61,9 +61,23 @@ def arrived(db,side,oid):
         put(db,"nativeWake:"+side,{})
 
 
-def ready(db,side, *, sending=None):
+def approved_once(db,side,oid):
+    permit=get(db,"allowOnce:"+side,{})
+    probe=get(db,"probeResult:"+side,{})
+    if probe.get("epoch")==get(db,"room")["epoch"] and probe.get("result")=="mismatch":
+        return False
+    if not (oid and permit.get("id")==oid and permit.get("epoch")==get(db,"room")["epoch"]
+            and permit.get("expires",0)>now() and not get(db,"solo:"+side,False)
+            and not get(db,"pendingEdit")):
+        return False
+    return not scalar(db,"SELECT 1 FROM outbox WHERE target=? AND epoch=? AND state IN "+OPEN+
+                      " AND seq>? LIMIT 1",side,permit["epoch"],permit["last"])
+
+
+def ready(db,side, *, sending=None,candidate=None):
     state,since=activity(db,side)
-    if state!="idle" or outstanding(db,side):
+    manual=state=="unknown" and approved_once(db,side,sending or candidate)
+    if (state!="idle" and not manual) or outstanding(db,side):
         return False
     latest=scalar(db,"SELECT max(created) FROM outbox WHERE target=? AND state='waiting'",side) or 0
     if now()-max(since,latest)<QUIET:
@@ -85,13 +99,13 @@ def take(lib, rid, side):
                    "(SELECT 1 FROM tasks WHERE tasks.id=outbox.task AND tasks.rev=outbox.rev)))",
                    (now(),side,get(db,"room")["epoch"]))
         row = one(db, "SELECT * FROM outbox WHERE target=? AND state='waiting' AND after<=? "
-                  "ORDER BY created LIMIT 1", side, now())
+                  "ORDER BY created,id LIMIT 1", side, now())
         if not row:
             return
         if not valid(db, row):
             db.execute("UPDATE outbox SET state='expired',updated=? WHERE id=?", (now(), row["id"]))
             return
-        if row["reason"]!="smoke" and not ready(db,side):
+        if row["reason"]!="smoke" and not ready(db,side,candidate=row["id"]):
             state,_=activity(db,side)
             info={"unknown":"状态待核实，未发送","busy":"忙时静默合并"}.get(state,"已合并，等待空闲或当前回执")
             if state=="idle" and outstanding(db,side):
@@ -117,6 +131,8 @@ def deliver(lib, rid, side, *, sidecar=False, send=send_native):
             db.execute("UPDATE outbox SET state='waiting',tries=tries-1 WHERE id=?",(row["id"],))
             return
         if row["reason"]!="smoke":
+            if get(db,"allowOnce:"+side,{}).get("id")==row["id"]:
+                put(db,"allowOnce:"+side,{})
             put(db,"nativeWake:"+side,{"id":row["id"],"epoch":row["epoch"]})
     try:
         state, detail = send(side, row["session"], notice(row), sidecar=sidecar)

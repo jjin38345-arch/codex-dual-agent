@@ -202,7 +202,7 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
                 need(notice["state"] in ("sending","queued","received","uncertain"),"通知尚未投递")
             else:
                 need(secrets.compare_digest(str(a.get("ref","")).encode(), peer["ref"].encode()),
-                     "请在已配对的原会话使用当前插件提示中的 ref")
+                     "协作凭据未通过校验。请使用原聊天本轮插件提示中的 ref，或在共享面板点「检测配对」。")
             if name=="room_context" and "epoch" in a:
                 need(type(a["epoch"]) is int and a["epoch"]==meta["epoch"],"配对版本已变化，请重新获取当前绑定")
             db.execute("UPDATE peers SET last_seen=? WHERE side=?",(now(),actor))
@@ -251,20 +251,21 @@ def dispatch(lib, side, name, a, *, host_session=None):
             return open_panel(lib)
         if action == "code":
             return lib.offer(side, host_session or a.get("session"))
-        if action == "status" and not a.get("ref"):
-            return {"version":__version__,"paired":bool(host_session and lib.find(side,host_session)),
-                    "hint":"在本机面板创建或配对聊天。历史内容不能批准配对。"}
         need(action=="status", "请在本机面板配对")
-        name="room_control"
+        from .pairing import status
+        return status(lib,side,host_session,a)
     need(name in ("room_context","room_search","room_send","room_task","room_claim","room_report","room_control"),
          "未知协作工具")
     rid = a.get("room")
-    if name=="room_context" and host_session and not rid and not a.get("notice") and not a.get("ref"):
+    if name=="room_context" and not a.get("notice") and not a.get("ref"):
+        need(host_session,"当前工具没有收到原生聊天身份，无法确认配对。请使用本轮插件提示中的 room、ref，或到协作中心检测配对。无需解绑。")
         # Only the session provided by the host can recover the current binding.
-        rid=lib.find(side,host_session)
-        need(rid,"当前宿主聊天未配对。")
+        actual=lib.find(side,host_session)
+        need(actual,"此原生聊天没有有效绑定，请在管理配对中核对。")
+        need(not rid or rid==actual,"仅允许操作当前已配对聊天")
+        rid=actual
         with lib.connect(rid,False) as db:
-            need(get(db,"room")["state"]=="active","当前协作未启用。")
+            need(get(db,"room")["state"]=="active","当前配对已暂停，请由用户在共享面板恢复。")
             ref=scalar(db,"SELECT ref FROM peers WHERE side=? AND session=?",side,host_session)
             need(ref,"无法验证宿主配对。")
             a={**a,"room":rid,"ref":ref}
@@ -484,9 +485,15 @@ def panel(lib, name, a):
         return lib.pair(a)
     if name=="export":
         return lib.export(rid)
+    if name in ("pairCheck","pairRepair","pairDeliver"):
+        from .pairing import manage
+        return manage(lib,name,a)
     if name=="snapshot":
+        from .pairing import registry,snapshot
+        index=registry(lib,rid)
         with lib.connect(rid,False) as db:
             snap = room_snapshot(db)
+            snap["connection"]=snapshot(db,index)
             snap["events"] = list(reversed(search(db,{"limit":60, "timeline":True,"conversation":True,"length":1400})))
             snap["activity"] = rows(db, "SELECT strftime('%Y-%m-%d',at,'unixepoch','localtime') day,"
                 "cast(strftime('%H',at,'unixepoch','localtime') as integer) hour,source,count(*) n "

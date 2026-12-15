@@ -15,7 +15,7 @@ DEFAULTS = "room ref epoch"
 MUT = DEFAULTS + " requestId"
 TASK = MUT + " action task rev text"
 NAMES = {
-"room_pair":("打开面板、生成配对码或查询配对。",
+"room_pair":("查配对、开面板或生成配对码。paired=null 表示身份待核实。",
              "action session "+DEFAULTS,"panel code status"),
 "room_context":("取协作增量。通知传 notice，handled 即停。按 next 执行，page 续读。",
                 "room ref epoch notice task recover page",""),
