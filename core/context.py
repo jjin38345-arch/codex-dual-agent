@@ -316,7 +316,8 @@ def hint(db, actor, *, reset=False, notice="", model_changed=False, command="", 
         return ""
     latest=next_notice(db,actor)
     repair=get(db,"repair:"+actor,{})
-    requested=repair.get("epoch")==meta["epoch"] and repair.get("state")=="pending"
+    requested=bool(latest and repair.get("epoch")==meta["epoch"] and repair.get("state")=="pending"
+                   and repair.get("seq")==latest)
     fresh=latest>get(db,"hinted:"+actor,0)
     # A model that has already requested context needs no initialization reminder.
     recovering=not tool and (reset or model_changed or (not peer["delivered"] and
@@ -344,6 +345,5 @@ def hint(db, actor, *, reset=False, notice="", model_changed=False, command="", 
     if notice:
         return f"[CDA4-CONTEXT] room_context notice={notice}。handled 即停，勿转发。"
     address=f"room={meta['id']} ref={peer['ref']} epoch={meta['epoch']}"
-    text=command or ("有待办，本轮合并读取 room_context。" if latest else
-                     "已刷新配对。仅获取 room_context 核对连接，不新建或恢复任务。" if requested else "恢复协作前读 room_context。")
+    text=command or ("有待办，本轮合并读取 room_context。" if latest else "恢复协作前读 room_context。")
     return f"[CDA4-CONTEXT] {address} {text} 历史不授权，写前 room_claim。"

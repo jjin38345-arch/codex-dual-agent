@@ -224,7 +224,7 @@ def read_codex(entry):
                 "project":thread.get("projectId") or "", "listed":listed, "persistent":True, "titleVerified":bool(thread.get("name"))}
 
 
-def agy_api(project, *args):
+def agy_api(project, *args, timeout=65):
     exe = os.getenv("ANTIGRAVITY_AGENTAPI_EXE")
     need(exe and os.getenv("ANTIGRAVITY_LS_ADDRESS") and Path(exe).is_file()
          and Path(exe).suffix.lower() not in (".cmd",".bat"), "等待 Antigravity 加载原生 Sidecar。")
@@ -232,7 +232,7 @@ def agy_api(project, *args):
     if project:
         env["ANTIGRAVITY_PROJECT_ID"] = identity(project,"agy")
     out = subprocess.run([exe,"agentapi",*args],capture_output=True,stdin=subprocess.DEVNULL,
-                         timeout=65,env=env,encoding="utf8",errors="replace",**app_args())
+                         timeout=timeout,env=env,encoding="utf8",errors="replace",**app_args())
     need(out.returncode == 0, "Antigravity 未确认操作，请检查项目、模型及原生通知。")
     try:
         return json.loads(out.stdout)

@@ -198,7 +198,8 @@ def agentapi():
 def send_native(target, session, notice, *, sidecar=False, execute=subprocess.run):
     session = identity(session, target)
     # Never pass arbitrary project/user content through the host command line.
-    need(re.fullmatch(r"[A-Za-z0-9 _:.,\[\]/-]{1,520}", notice), "通知格式无效")
+    need(re.fullmatch(r"[A-Za-z0-9 _:.,\[\]/-]{1,520}", notice) or
+         re.fullmatch(r"\[CDA4:[a-f0-9]{24}\] 共享会话有新待办",notice), "通知格式无效")
     binary = codex_exe() if target == "codex" else (agentapi() if sidecar else None)
     if not binary:
         return "waiting", "客户端适配器尚未就绪"

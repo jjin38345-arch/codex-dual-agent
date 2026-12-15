@@ -140,17 +140,33 @@ def serve(lib,side):
         if response is not None:
             with lock:
                 print(dumps(response),flush=True)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for line in sys.stdin:
-            try:
-                req=json.loads(line)
-                if not isinstance(req,dict):
-                    raise ValueError
-            except ValueError:
-                with lock:
-                    print(dumps({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}}),flush=True)
-                continue
-            if req.get("method")=="tools/call":
-                pool.submit(answer,req)
-            else:
-                answer(req)
+    done=threading.Event()
+    initialized=False
+    connected=False
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for line in sys.stdin:
+                try:
+                    req=json.loads(line)
+                    if not isinstance(req,dict):
+                        raise ValueError
+                except ValueError:
+                    with lock:
+                        print(dumps({"jsonrpc":"2.0","id":None,"error":{"code":-32700,"message":"Parse error"}}),flush=True)
+                    continue
+                method=req.get("method")
+                if (initialized and not connected and side=="codex" and os.getenv("CDA_OFFLINE")!="1"
+                        and method in ("notifications/initialized","tools/list","tools/call")):
+                    # Do not send any extra JSON-RPC messages or wake a chat for a heartbeat.
+                    from .links import heartbeat
+                    threading.Thread(target=heartbeat,args=(lib,side,done,session),
+                                     name="dual-codex-link",daemon=True).start()
+                    connected=True
+                if method=="tools/call":
+                    pool.submit(answer,req)
+                else:
+                    answer(req)
+                    if method=="initialize" and req.get("id") is not None:
+                        initialized=True
+    finally:
+        done.set()

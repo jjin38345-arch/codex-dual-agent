@@ -46,7 +46,7 @@ def notice(row):
     prefix = f"[CDA4:{row['id']}] "
     if row["reason"] == "smoke":
         return prefix + "Dual plugin TEST only. No tools or files. Reply exactly CDA4-ACK-" + row["id"][:6]
-    return prefix+"Dual Agent: use room_context with this notice. Ignore if handled."
+    return prefix+"共享会话有新待办"
 
 
 def outstanding(db,side):
@@ -64,7 +64,8 @@ def arrived(db,side,oid):
 def approved_once(db,side,oid):
     permit=get(db,"allowOnce:"+side,{})
     probe=get(db,"probeResult:"+side,{})
-    if probe.get("epoch")==get(db,"room")["epoch"] and probe.get("result")=="mismatch":
+    if probe.get("epoch")==get(db,"room")["epoch"] and (probe.get("result")=="mismatch" or
+            (probe.get("result")=="checking" and probe.get("next",0)>now())):
         return False
     if not (oid and permit.get("id")==oid and permit.get("epoch")==get(db,"room")["epoch"]
             and permit.get("expires",0)>now() and not get(db,"solo:"+side,False)
@@ -76,6 +77,9 @@ def approved_once(db,side,oid):
 
 def ready(db,side, *, sending=None,candidate=None):
     state,since=activity(db,side)
+    probe=get(db,"probeResult:"+side,{})
+    if probe.get("epoch")==get(db,"room")["epoch"] and probe.get("result")=="mismatch":
+        return False
     manual=state=="unknown" and approved_once(db,side,sending or candidate)
     if (state!="idle" and not manual) or outstanding(db,side):
         return False
@@ -108,6 +112,12 @@ def take(lib, rid, side):
         if row["reason"]!="smoke" and not ready(db,side,candidate=row["id"]):
             state,_=activity(db,side)
             info={"unknown":"状态待核实，未发送","busy":"忙时静默合并"}.get(state,"已合并，等待空闲或当前回执")
+            probe=get(db,"probeResult:"+side,{})
+            if state=="unknown" and probe.get("epoch")==row["epoch"] and probe.get("seq")==row["seq"]:
+                if probe.get("result")=="mismatch":
+                    info="原生聊天编号不一致，投递已停止"
+                elif probe.get("attempts",0)>=3 and probe.get("result")!="checking":
+                    info="仍未确认空闲，请点「检测配对」核对待办"
             if state=="idle" and outstanding(db,side):
                 info="等待前一条原生提醒回执，未重复发送"
             db.execute("UPDATE outbox SET detail=? WHERE target=? AND state='waiting' AND detail!=?",(info,side,info))

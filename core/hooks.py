@@ -152,8 +152,8 @@ def handle(side, event, payload, lib=None):
         query=message.strip()
         if side=="agy":
             query=query.removeprefix("<USER_REQUEST>").removesuffix("</USER_REQUEST>").strip()
-        checking=event in ("UserPromptSubmit","PreInvocation") and re.fullmatch(
-            r"(?:请)?(?:是否(?:已|已经)?成功配对|配对成功了吗|检测配对|检查配对|配对是否成功)[？?。！!]*",query)
+        from .intent import link_query
+        checking=event in ("UserPromptSubmit","PreInvocation") and link_query(query)
         command=""
         if event in ("UserPromptSubmit","PreInvocation") and not marker and not checking:
             from .intent import trigger

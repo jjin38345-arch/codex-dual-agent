@@ -244,6 +244,12 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
 
 def dispatch(lib, side, name, a, *, host_session=None):
     need(side in SIDES and isinstance(a,dict), "请求无效")
+    if name=="room_send" and not a.get("task") and not a.get("replyTo") and a.get("reason") in ("question","request"):
+        from .intent import link_query
+        if link_query(a.get("text")):
+            # A plain status question is local. Never echo the question to the other model.
+            from .pairing import status
+            return {**status(lib,side,host_session,a),"local":True,"notices":[]}
     if name=="room_pair":
         action = a.get("action","status")
         if action == "panel":
@@ -485,6 +491,15 @@ def panel(lib, name, a):
         return lib.pair(a)
     if name=="export":
         return lib.export(rid)
+    if name=="pairLink":
+        from .pairing import link_status
+        return link_status(lib,rid)
+    if (name=="room_send" and not a.get("task") and a.get("to","both")=="both"
+            and a.get("reason","request")=="request"):
+        from .intent import link_query
+        if link_query(a.get("text")):
+            from .pairing import check
+            return {"pairReport":check(lib,rid)}
     if name in ("pairCheck","pairRepair","pairDeliver"):
         from .pairing import manage
         return manage(lib,name,a)
@@ -502,7 +517,10 @@ def panel(lib, name, a):
             snap["stats"] = rows(db, "SELECT stage,count(*) n FROM tasks GROUP BY stage")
             snap["latest"] = rows(db, "SELECT seq,at,source,kind,task,substr(text,1,120) text FROM events "
                 "WHERE current=1 AND kind NOT IN ('receipt','delivery','pair','claim','file') ORDER BY at DESC,seq DESC LIMIT 6")
-            return snap
+        from .links import view
+        if snap["connection"]["bound"]:
+            snap["connection"]["link"]=view(lib,index,snap)
+        return snap
     if name=="sync":
         return {s: sync(lib,rid,s,force=True) for s in SIDES}
     if name=="doctor":

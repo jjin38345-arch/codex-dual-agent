@@ -1,11 +1,11 @@
-[下载 Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/codex-dual-agent-4.3.4-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/codex-dual-agent-4.3.4-windows.zip.sha256) · [下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.4/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/main/docs/GUIDE.md)
+[下载 Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/codex-dual-agent-4.3.5-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/codex-dual-agent-4.3.5-windows.zip.sha256) · [下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/main/docs/GUIDE.md)
 
 <details>
 <summary>安装与首次配对</summary>
 
 ### 让 AI 安装
 
-将这段话发给能在本机执行命令的助手。下面的提示词会选择最新正式版。需要固定安装 v4.3.4 时，请指定上面的 ZIP。
+将这段话发给能在本机执行命令的助手。下面的提示词会选择最新正式版。需要固定安装 v4.3.5 时，请指定上面的 ZIP。
 
 ```text
 请在这台 Windows 电脑上为 Codex 和 Antigravity 安装 Dual Agent。
@@ -29,4 +29,4 @@
 
 </details>
 
-[更多协作提示词](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.4/docs/PROMPTS.md) · [更新记录](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.4/CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/codex-dual-agent/issues)
+[更多协作提示词](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.5/docs/PROMPTS.md) · [更新记录](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.5/CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/codex-dual-agent/issues)

@@ -61,36 +61,73 @@ def explicit_activity(info,side,uid):
     return "unknown"
 
 
-def probe(lib,rid,side):
-    """Resolve unknown hosts sparingly. An unloaded thread is not evidence of idle."""
+def _due(db,side,t):
+    """Three metadata-only attempts for the head of a real waiting batch."""
+    from .delivery import outstanding
+    meta=get(db,"room")
+    epoch=meta["epoch"]
+    if meta["state"]!="active" or outstanding(db,side) or activity(db,side)[0]!="unknown":
+        return
+    if scalar(db,"SELECT 1 FROM outbox WHERE target=? AND epoch=? AND state IN "
+              "('sending','queued','uncertain','received') LIMIT 1",side,epoch):
+        return
+    seq=scalar(db,"SELECT seq FROM outbox o WHERE target=? AND state='waiting' AND epoch=? "
+               "AND reason!='smoke' AND (task='' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=o.task "
+               "AND t.rev=o.rev)) ORDER BY created,id LIMIT 1",side,epoch)
+    if not seq:
+        return
+    last=get(db,"probeResult:"+side,{})
+    same=last.get("epoch")==epoch and last.get("seq")==seq
+    if same and last.get("result")=="mismatch":
+        return
+    count=last.get("attempts",0) if same else 0
+    due=last.get("next",0) if same else 0
+    if same and last.get("result")=="checking" and t>=due:
+        # An interrupted metadata query did not send a prompt. Recover the probe only.
+        count=max(0,count-1)
+    if count>=3 or t<due:
+        return
+    return epoch,seq,count+1
+
+
+def due(lib,rid,side):
     with lib.connect(rid,False) as db:
-        meta=get(db,"room")
-        if meta["state"]!="active" or not scalar(db,
-          "SELECT 1 FROM outbox WHERE target=? AND state='waiting' AND epoch=? LIMIT 1",side,meta["epoch"]):
-            return
-        if activity(db,side)[0]!="unknown" or now()-get(db,"probe:"+side,0)<45:
-            return
-        uid=scalar(db,"SELECT session FROM peers WHERE side=?",side)
-        project=(meta.get("native",{}).get(side) or {}).get("project","")
+        return bool(_due(db,side,now()))
+
+
+def probe(lib,rid,side):
+    """A responding plugin is not evidence of an idle model."""
     start=now()
     with lib.connect(rid) as db:
-        current=get(db,"room")
-        if current["state"]!="active" or current["epoch"]!=meta["epoch"] or start-get(db,"probe:"+side,0)<45:
+        job=_due(db,side,start)
+        if not job:
             return
-        put(db,"probe:"+side,start)
+        epoch,seq,n=job
+        uid=scalar(db,"SELECT session FROM peers WHERE side=?",side)
+        project=(get(db,"room").get("native",{}).get(side) or {}).get("project","")
+        record={"epoch":epoch,"seq":seq,"at":start,"attempts":n,"result":"checking","next":start+20}
+        put(db,"probeResult:"+side,record)
     try:
         from . import native
         if side=="codex":
             with native.server(6) as rpc:
                 info=rpc.call("thread/read",threadId=uid,includeTurns=False)["thread"]
         else:
-            info=native.metadata(native.agy_api(project,"get-conversation-metadata",uid))
+            info=native.metadata(native.agy_api(project,"get-conversation-metadata",uid,timeout=7))
         state=explicit_activity(info,side,uid)
     except (ValueError,OSError,RuntimeError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
         state="unavailable"
     with lib.connect(rid) as db:
-        if get(db,"room")["epoch"]!=meta["epoch"] or get(db,"room")["state"]!="active":
+        meta=get(db,"room")
+        if (meta["epoch"]!=epoch or meta["state"]!="active" or get(db,"probeResult:"+side)!=record
+                or scalar(db,"SELECT session FROM peers WHERE side=?",side)!=uid):
             return
-        put(db,"probeResult:"+side,{"epoch":meta["epoch"],"at":start,"result":state})
+        if not scalar(db,"SELECT 1 FROM outbox o WHERE target=? AND epoch=? AND seq=? AND state='waiting' "
+                      "AND (task='' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=o.task AND t.rev=o.rev))",side,epoch,seq):
+            put(db,"probeResult:"+side,{})
+            return
         if state in ("busy","idle"):
             observe(db,side,state,"host",start)
+        # A fresher hook or log always wins. No backdating an idle signal.
+        record.update(result=state,next=now()+(6 if n==1 else 12))
+        put(db,"probeResult:"+side,record)

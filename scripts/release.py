@@ -24,9 +24,9 @@ ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gita
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
     "core":"__init__ __main__ access batches adapters appview backups base context creation native desktop agenda intent delivery doctor editing files history hooks host "
-           "maintenance mcp pairing presence schema service spaces store updates upgrade workflow",
+           "links maintenance mcp pairing presence schema service spaces store updates upgrade workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet test_pairing test_lean",
+    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet test_links test_pairing test_lean",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
@@ -57,6 +57,7 @@ docs/images/workflow-en.png
 docs/images/workflow-mobile.png
 docs/images/workflow-mobile-en.png
 docs/images/pair-controls.png
+docs/images/silent-pair.png
 docs/images/chat.png
 docs/images/overview.png
 docs/images/sidebar.png

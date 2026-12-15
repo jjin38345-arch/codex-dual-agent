@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
-from . import __version__, adapters, native
+from . import __version__, adapters, native, links
 from .base import (Problem, SIDES, database, dumps, fingerprint, get, home, identity,
                    need, now, one, put, rows, scalar, token)
 from .delivery import OPEN, outstanding
@@ -67,9 +67,12 @@ def status(lib,side,session,args):
         need(matches(index,meta,peers) and (not session or peers[side]["session"]==session),
              "配对记录不一致，请在协作中心检测配对。")
         state=meta["state"]
-        return {**version,"state":state,"paired":True,"active":state=="active",
-                "epoch":meta["epoch"],"hint":"配对已保留，仅用户可在面板恢复。" if state=="paused"
-                else "本端绑定已核实。对端是否已获取任务请查看投递记录。"}
+        current={s:get(db,"context:"+s,{}).get("epoch")==meta["epoch"] for s in SIDES}
+    linked=links.view(lib,index,meta)
+    return {**version,"state":state,"paired":True,"active":state=="active",
+            "epoch":meta["epoch"],"pluginsOnline":linked["both"],"contextCurrent":current,
+            "hint":"配对已保留，仅用户可在面板恢复。" if state=="paused" else
+                   "已配对，插件通道已确认。" if linked["both"] else "已配对，插件通道待确认。"}
 
 
 def log_check(side,uid):
@@ -163,13 +166,17 @@ def channel(db,side,epoch):
     signal=get(db,"repair:"+side,{})
     probe=get(db,"probeResult:"+side,{})
     wake=outstanding(db,side)
+    attempts=probe.get("attempts",0) if items and probe.get("epoch")==epoch and probe.get("seq")==items[0]["seq"] else 0
     prior=scalar(db,"SELECT count(*) FROM outbox WHERE target=? AND state='expired' AND tries>0 AND "
                  "updated>? AND epoch<?",side,now()-86400,epoch)
     return {"activity":state,"since":since,"contextCurrent":context.get("epoch")==epoch,
+            "checks":attempts,"needsIdle":bool(states["waiting"] and state=="unknown" and attempts>=3
+                    and probe.get("result")!="checking"),
             "contextAt":context.get("at",0),"waiting":states["waiting"],
             "inFlight":len(items)-states["waiting"],"uncertain":states["uncertain"],
             "outstanding":bool(wake),"prior":prior,"latest":max((i["seq"] for i in items),default=0),
-            "repair":signal.get("state","") if signal.get("epoch")==epoch else "",
+            "repair":signal.get("state","") if signal.get("epoch")==epoch and
+                     (items or signal.get("state")=="verified") else "",
             "probe":probe.get("result","") if probe.get("epoch")==epoch else ""}
 
 
@@ -178,6 +185,25 @@ def snapshot(db,index):
     peers={p["side"]:p for p in rows(db,"SELECT side,session FROM peers")}
     return {"bound":matches(index,meta,peers),
             "channels":{s:channel(db,s,meta["epoch"]) for s in SIDES}}
+
+
+def link_status(lib,rid):
+    """Small status refresh for an open panel. Never starts either native client."""
+    index=registry(lib,rid)
+    with lib.connect(rid,False) as db:
+        meta=get(db,"room")
+        result=snapshot(db,index)
+        result.update(room=rid,epoch=meta["epoch"],state=meta["state"],edit=bool(get(db,"pendingEdit")))
+        relay=transport(lib)
+        for row in rows(db,"SELECT side,read_seq,hook_seen,last_sync,synced FROM peers"):
+            s=row["side"]
+            c=result["channels"][s]
+            c.update(hook=row["hook_seen"],read=row["read_seq"],count=row["synced"],sync=row["last_sync"])
+            c["manual"]=_manual(db,s,meta["epoch"],relay) if (result["bound"] and not result["edit"]
+                and meta["state"]=="active" and c["waiting"] and c["activity"]=="unknown") else None
+    result["relay"]=relay
+    result["link"]=links.view(lib,index,meta) if result["bound"] else links.empty()
+    return result
 
 
 def _proof(db,index):
@@ -191,7 +217,8 @@ def _manual(db,side,epoch,relay):
     """One pending original request only. This is separate from the silent repair."""
     items=queue(db,side,epoch)
     probe=get(db,"probeResult:"+side,{})
-    if probe.get("epoch")==epoch and probe.get("result")=="mismatch":
+    if probe.get("epoch")==epoch and (probe.get("result")=="mismatch" or
+            (probe.get("result")=="checking" and probe.get("next",0)>now())):
         return None
     if (not items or activity(db,side)[0]!="unknown" or outstanding(db,side) or
             any(i["state"]!="waiting" or i["tries"] or i["reason"]=="smoke" for i in items)
@@ -238,7 +265,8 @@ def check(lib,rid):
             if can and c["logs"].get("verified"):
                 c["manual"]=_manual(db,s,meta["epoch"],relay)
             result["channels"][s]=c
-        return result
+    result["link"]=links.view(lib,index,meta) if bound and not conflict else links.empty()
+    return result
 
 
 def _approved(lib,args):
@@ -273,24 +301,32 @@ def _repair(lib,args):
     index=_approved(lib,args)
     with lib.connect(rid) as db:
         need(_proof(db,index)==args["proof"],"配对已变更，请重新检测。")
-        epoch=get(db,"room")["epoch"]
+        meta=get(db,"room")
+        epoch=meta["epoch"]
         for side in SIDES:
             latest=next_notice(db,side)
             signal=get(db,"repair:"+side,{})
-            if not (signal.get("epoch")==epoch and signal.get("seq")==latest
-                    and signal.get("state")=="pending"):
+            # Repair only an outstanding piece of work. An idle client owes no model turn.
+            if latest and not (signal.get("epoch")==epoch and signal.get("seq")==latest
+                               and signal.get("state") in ("pending","hinted")):
                 put(db,"repair:"+side,{"epoch":epoch,"seq":latest,"state":"pending","at":now()})
                 put(db,"recover:"+side,True)
                 put(db,"hinted:"+side,0)
                 db.execute("UPDATE peers SET delivered='' WHERE side=?",(side,))
+            elif not latest and signal.get("state") in ("pending","hinted"):
+                # Ignore obsolete 4.3.4 probes. Preserve paging and any real recovery flag.
+                put(db,"repair:"+side,{})
             # Only clear slots left over from a different binding generation.
             old=get(db,"nativeWake:"+side,{})
             if old and old.get("epoch")!=epoch:
                 put(db,"nativeWake:"+side,{})
             # A fresh metadata check is not permission to infer idle.
             if latest and activity(db,side)[0]=="unknown":
-                put(db,"probe:"+side,0)
+                probe=get(db,"probeResult:"+side,{})
+                if probe.get("result") not in ("checking","mismatch") and now()-probe.get("at",0)>10:
+                    put(db,"probeResult:"+side,{})
         put(db,"repairGeneration",token(10))
+    links.view(lib,index,meta,renew=True)
     return result
 
 

@@ -4,6 +4,28 @@ from __future__ import annotations
 import re
 from .base import SIDES, fingerprint, get, now, one, put, scalar
 
+# Standalone connection questions only. A task, quote, example or appended
+# instruction is intentionally outside this vocabulary.
+LINK_QUERY=re.compile(
+    r"(?:请|帮我|请问|顺便|简单|麻烦|再|现在|目前|先|只){0,5}"
+    r"(?:(?:测试|检查|检测|确认|核对|看|查)(?:一下|下|看)?(?:当前|现在|目前)?)?"
+    r"(?:你们(?:两个|俩)?|双方|两端|双端|插件)?"
+    r"(?:是否(?:已|已经)?(?:成功)?配对|(?:已经|已)?(?:连上|配对成功|成功配对|配对)(?:了吗|了没|没有|吗|了)?|"
+    r"(?:配对|连接|协作(?:连接|通道|插件)?|协同(?:通道)?|通信|通讯|连通性|协作通道|联通性)"
+    r"(?:状态|情况|了吗|了没|是否成功|(?:是否|有没有|是不是|已|已经)?(?:正常|恢复|连通|联通|成功|在线|可用|连接|配对)(?:了没|了吗|吗|了)?)?)"
+    r"[？?。！!]*")
+
+
+def link_query(text):
+    if not isinstance(text,str) or not text.strip() or len(text)>72 or "\n" in text.strip():
+        return False
+    value=re.sub(r"[ \t　]+","",text.strip())
+    if value in ("配对","连接","协作","协同","通信","通讯","双端协作","双方协作","你们协作","你们两个协作"):
+        return False
+    return bool(LINK_QUERY.fullmatch(value)) and bool(
+        re.search(r"检测|测试|检查|确认|核对|看|查|状态|情况|是否|是不是|了吗|了没|吗|有没有|连通性|联通性|[?？]",value))
+
+
 NO = re.compile(r"(?:不要|不能|不准|不希望|不必让|不让|请别|不用|无需|不想|不需要|不允许|禁止|别|停止|取消|暂缓|暂不|不再|不必|别让|请勿|不让|拒绝|不进行)"
                 r"[^。！？\n]{0,19}(?:两[个边端方]|双方|另一|对方|协[作同]|合作|共同|一[起来]|分工|联手|商量|唤醒|派单|双端|双人|配合)|"
                 r"(?:你|本次|这次|这回|这件事|请).{0,10}(?:自己|独自|单独|单端|一个人).{0,8}(?:完成|做|处理|来|执行|解决)|"

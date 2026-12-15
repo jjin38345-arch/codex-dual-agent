@@ -582,3 +582,28 @@ button.regenerate-room{margin:4px 0 0;padding-left:0}
  #app .top #pairStatus{padding:6px;font-size:12px}
 }
 @media(max-width:440px){#app .top #pairStatus.attn::before{display:none}#app .top .project{max-width:32%}}
+
+/* Silent pairing checks. The header shows plugin presence only. */
+#subtitle,.pair-ready,.signal-list,.signal-pill,.link-row,.link-row strong{display:inline-flex;align-items:center}
+#subtitle{gap:14px;flex-wrap:wrap;line-height:1.5}
+.pair-ready{gap:4px;color:var(--green);font-weight:600;white-space:nowrap}
+.pair-ready svg,.link-row strong svg{width:16px;height:16px}
+.signal-list{gap:13px;flex-wrap:wrap;line-height:1.65}
+.signal-pill{gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+.signal-pill i{height:7px;width:7px;border-radius:50%;background:currentColor;opacity:.5}
+.signal-pill.on i{background:#13996d;opacity:1}
+#dialog.connection-check{width:min(642px,95vw)}
+.link-row{display:flex;justify-content:space-between;flex-wrap:wrap;gap:9px}
+.link-row strong{gap:6px;font-size:15px}
+.link-row .signal-list{gap:15px}
+.last-link{font-size:12px;color:var(--muted);margin-top:6px}
+.check-banner.ok .last-link,.check-banner.ok .signal-pill{color:inherit}
+.pair-details{margin-top:12px}
+.pair-details summary{color:var(--ink);font-weight:550;padding:8px 0;cursor:pointer;font-size:13px}
+.pair-details[open]{border-bottom:1px solid var(--line);padding-bottom:12px}
+.pair-details .check-grid{margin-top:4px}
+.check-footnote{margin:7px 0 0}
+#right .peer [data-endpoint]{font-size:12px;line-height:1.6}
+@media(min-width:1021px) and (max-width:1225px){#subtitle .signal-list{display:none}}
+@media(max-width:645px){.link-row{align-items:flex-start;flex-direction:column;gap:6px}.link-row .signal-list{gap:10px}}
+@media(max-width:485px){#subtitle{display:none}}

@@ -126,6 +126,9 @@ class LocalServer(http.server.ThreadingHTTPServer):
     def __init__(self,lib,port=0,*,sidecar=False):
         self.lib = lib
         self.sidecar = sidecar
+        if not sidecar:
+            from .links import Broker
+            self.links=Broker()
         self.secret = token(32)
         self.sdk = os.getenv("ANTIGRAVITY_SIDECAR_UI_TOKEN","") if sidecar else ""
         self.tickets = {}
@@ -217,6 +220,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not secrets.compare_digest(auth.encode(),s.secret.encode()):
                     return self.reply({},403)
                 s.seen = now()
+                if path=="/runtime/link":
+                    return self.reply(s.links.handle(args))
                 if path=="/runtime/ping":
                     return self.reply({"version":__version__,"data":str(s.lib.root)})
                 if path=="/runtime/ticket":
@@ -266,6 +271,14 @@ def pump(server):
     lib, sidecar = server.lib, server.sidecar
     tick = 0
     recovery = {}
+    probes = {}
+    def inspect_activity(rid,side):
+        from .presence import probe
+        try:
+            probe(lib,rid,side)
+        except Exception as exc:
+            server.issues.setdefault(rid,{})["probe"]="状态待核实：" + type(exc).__name__
+
     def recover(rid):
         from .delivery import recover_queue
         try:
@@ -279,14 +292,21 @@ def pump(server):
                 from .updates import check_if_due
                 check_if_due()
             if sidecar and tick%5==0:
-                atomic(home()/"sidecar.json",dumps({"time":now(),"data":str(lib.root),"version":__version__,
-                       "agentapi":bool(agentapi() and os.environ.get("ANTIGRAVITY_LS_ADDRESS")),
-                       "ui":bool(server.sdk),"build":os.environ.get("CDA_BUILD","")}))
+                # A reader can briefly hold the heartbeat file on Windows. Keep polling tasks.
+                try:
+                    atomic(home()/"sidecar.json",dumps({"time":now(),"data":str(lib.root),"version":__version__,
+                           "agentapi":bool(agentapi() and os.environ.get("ANTIGRAVITY_LS_ADDRESS")),
+                           "ui":bool(server.sdk),"build":os.environ.get("CDA_BUILD","")}))
+                except PermissionError:
+                    pass
                 ensure_host(lib)
             if not sidecar and now()-server.seen>600:
                 server.done.set()
                 break
             active = lib.list()
+            if probes:
+                ids={room["id"] for room in active}
+                probes={k:v for k,v in probes.items() if k in ids or v.is_alive()}
             for room in active:
                 rid = room["id"]
                 problems = server.issues.setdefault(rid,{})
@@ -306,8 +326,11 @@ def pump(server):
                 target = "agy" if sidecar else "codex"
                 if not OFFLINE and (not sidecar or os.environ.get("ANTIGRAVITY_LS_ADDRESS")):
                     try:
-                        from .presence import probe
-                        probe(lib,rid,target)
+                        from .presence import due as probe_due
+                        if (rid not in probes or not probes[rid].is_alive()) and probe_due(lib,rid,target):
+                            problems.pop("probe",None)
+                            probes[rid]=threading.Thread(target=inspect_activity,args=(rid,target),daemon=True)
+                            probes[rid].start()
                         deliver(lib,rid,target,sidecar=sidecar)
                         if not sidecar and tick%5==0 and (rid not in recovery or not recovery[rid].is_alive()):
                             with lib.connect(rid,False) as db:
@@ -350,6 +373,10 @@ def serve(lib,sidecar=False):
         if not sidecar:
             atomic(info,dumps({"port":server.server_port,"secret":server.secret,"pid":os.getpid(),
                                "version":__version__}))
+        if sidecar and not OFFLINE:
+            from .links import heartbeat
+            threading.Thread(target=heartbeat,args=(lib,"agy",server.done),daemon=True,
+                             name="dual-sidecar-link").start()
         worker = threading.Thread(target=pump,args=(server,),daemon=True)
         worker.start()
         if not OFFLINE:

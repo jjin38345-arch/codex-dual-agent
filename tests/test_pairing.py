@@ -62,7 +62,7 @@ class PairCheck(RoomTest):
             self.assertRaises(Problem,dispatch,self.lib,side,"room_context",{},host_session=self.ids[side])
 
     def test_read_only_multiple_times(self):
-        self.call("panel","room_send",text="是否成功配对",to="both")
+        self.call("panel","room_send",text="请核对这个结果",to="both")
         with self.lib.connect(self.rid,False) as db:
             before=list(db.iterdump())
         with patch("core.history.sync") as sync,patch("core.adapters.send_native") as send:
@@ -142,7 +142,7 @@ class PairCheck(RoomTest):
         self.assertFalse(self.snap()["outbox"])
         self.assertFalse(self.snap()["tasks"])
         self.assertFalse(handle("codex","UserPromptSubmit",{"session_id":self.ids["codex"],"prompt":"这次你自己完成"},self.lib))
-        self.assertIn("room_context",dumps(self.hook()))
+        self.assertFalse(self.hook())
         self.assertFalse(self.hook())
 
     def test_edit_and_unbind_require_user_resolution(self):
@@ -265,7 +265,7 @@ class PairCheck(RoomTest):
         u=self.ids["agy"]
         with patch("core.native.agy_api",return_value={"metadata":{"rootConversationId":u,"isRunning":False}}) as read:
             presence.probe(self.lib,self.rid,"agy")
-            read.assert_called_once_with("","get-conversation-metadata",u)
+            read.assert_called_once_with("","get-conversation-metadata",u,timeout=7)
         self.assertEqual(self.check()["channels"]["agy"]["activity"],"idle")
         self.assertIsNone(take(self.lib,self.rid,"agy"))
 
@@ -288,12 +288,13 @@ class PairCheck(RoomTest):
         self.assertEqual(baseline["tasks"],after["tasks"])
         self.assertIn("room_context",dumps(self.hook()))
 
-    def test_repair_after_context_is_once_per_click(self):
+    def test_repair_after_context_does_not_rearm_healthy_side(self):
         self.call("codex","room_context")
-        self.repair(self.check())
-        self.assertIn("room_context",dumps(self.hook()))
+        report=self.repair(self.check())
+        self.assertTrue(report["channels"]["codex"]["contextCurrent"])
+        self.assertFalse(report["channels"]["codex"]["repair"])
         self.assertFalse(self.hook())
-        self.call("codex","room_context")
+        self.assertFalse(self.call("codex","room_context")["recover"])
         self.assertFalse(self.hook())
 
     def test_from_real_pause_to_new_epoch_no_old_work(self):
