@@ -11,7 +11,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from assemble import SOURCE,VERSION,assemble
+if __package__:
+    from .assemble import SOURCE,VERSION,assemble
+else:
+    from assemble import SOURCE,VERSION,assemble
 sys.path.insert(0,str(SOURCE))
 from core import __version__
 from core.base import Problem,need
@@ -115,11 +118,43 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def release_summary(changelog, version):
+    """Use only this version's user-facing changes, preserving the author's wording."""
+    headings=("新增功能","问题修复")
+    groups={name:[] for name in headings}
+    current=False
+    group=None
+    for line in changelog.splitlines():
+        if line.startswith("## "):
+            if current:
+                break
+            current=line[3:].strip().removeprefix("v")==version
+            continue
+        if not current:
+            continue
+        if line.startswith("### "):
+            group=groups.get(line[4:].strip())
+        elif group is not None and line.strip():
+            group.append(line.rstrip())
+    sections=["### "+name+"\n\n"+"\n".join(items) for name,items in groups.items() if items]
+    need(sections,f"请在 CHANGELOG.md 的 ## {version} 下填写新增功能或问题修复。")
+    return "\n\n".join(sections)
+
+
+def release_notes():
+    summary=release_summary((SOURCE/"CHANGELOG.md").read_text("utf-8-sig"),VERSION)
+    guide=(SOURCE/"docs/RELEASE.md").read_text("utf-8-sig").strip()
+    return summary+"\n\n"+guide+"\n"
+
+
 def build():
     scan()
     target=SOURCE/"dist"
     target.mkdir(exist_ok=True)
     need(target.resolve()==target,"发布目录不能重定向")
+    notes=target/"RELEASE.md"
+    need(notes.resolve()==notes and not notes.is_symlink(),"发布说明路径不能重定向")
+    notes.write_text(release_notes(),encoding="utf-8",newline="\n")
     windows=target/asset_name(VERSION)
     source=target/("codex-dual-agent-"+VERSION+"-source.zip")
     with zipfile.ZipFile(source,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:

@@ -13,10 +13,11 @@ foreach ($kind in @('windows','source')) {
   $files += "$file.sha256"
 }
 $files += Join-Path $source 'dist\Dual-Agent-AI-Install.txt'
-$notes = Join-Path $source 'docs\RELEASE.md'
+$notes = Join-Path $source 'dist\RELEASE.md'
 if (!$Publish) {
   Write-Output "Dry run. No publication. Repo $repo tag v$version"
   $files
+  Write-Output "Release notes preview: $notes"
   exit 0
 }
 $remote = git -C $source remote get-url origin

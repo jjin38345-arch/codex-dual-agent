@@ -60,8 +60,8 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 
 ## 发布
 
-1. 统一 `VERSION`、`core/__init__.py`、两份清单和 `ui/embed.js` 的版本。更新中英文首页的版本与下载链接、指南中的示例、[发布说明](RELEASE.md) 和[更新记录](../CHANGELOG.md)。在 `scripts/release.py` 的白名单中登记新增文件。
-2. 执行 `.\scripts\publish.ps1` 做本地演练。工具先运行测试，再检查清单、隐私标记、版本、语法、可解包性和哈希。人工检查图片、文档与 Git 暂存内容。
+1. 统一 `VERSION`、`core/__init__.py`、两份清单和 `ui/embed.js` 的版本。更新中英文首页的版本与下载链接、指南中的示例、[安装说明和下载链接](RELEASE.md)。在[更新记录](../CHANGELOG.md)中使用 `## 版本号`，在 `### 新增功能` 和 `### 问题修复` 下各写几条简短变化。每条说明一个用户能看到的变化。只有一类变化时省略另一栏。技术细节放在 `### 其他改进`。在 `scripts/release.py` 的白名单中登记新增文件。
+2. 执行 `.\scripts\publish.ps1` 做本地演练。工具先运行测试，再检查清单、隐私标记、版本、语法、可解包性和哈希。脚本会提取当前版本的新增功能和问题修复，生成 `dist/RELEASE.md`。核对这份发布预览、图片、文档与 Git 暂存内容。
 3. Windows ZIP 含可安装运行库，source ZIP 另含自动测试与开发发布工具。两个文件都有独立 SHA-256 校验文件。`Dual-Agent-AI-Install.txt` 来自 `docs/INSTALL_PROMPT.txt`，和首页、AI 安装说明、发布说明的可复制文本保持一致。更新器只接受项目仓库提供摘要的 Windows ZIP，或用户明确选定的本地可信发布包。
 4. 仅在明确获准发布后，将审查过的提交和对应标签推送到目标仓库，再用 `.\scripts\publish.ps1 -Publish`。默认命令不会创建远程仓库、上传或发布。发布后检查正式标签指向、附件名称和 GitHub 的 SHA-256 摘要，再从公开链接下载并在隔离目录验证安装和回滚。
 

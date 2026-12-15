@@ -90,3 +90,38 @@ class PublicDocsTest(unittest.TestCase):
                         titles = re.findall(r"^#+ (.+)$", dest.read_text(encoding="utf-8"), re.M)
                         self.assertIn(anchor, [re.sub(r"[^\w -]", "", s.lower()).replace(" ", "-")
                                                for s in titles])
+
+    def test_release_summary_only_contains_requested_version_and_public_sections(self):
+        from scripts.release import release_summary
+        text = """## 4.3.10
+### 新增功能
+- 下个版本
+## 4.3.1
+### 问题修复
+- 修正显示
+### 其他改进
+- 维护细节
+### 新增功能
+- 选择项目
+## 4.3.0
+### 问题修复
+- 旧版修复"""
+        self.assertEqual(release_summary(text, "4.3.1"),
+                         "### 新增功能\n\n- 选择项目\n\n### 问题修复\n\n- 修正显示")
+
+    def test_partial_release_and_missing_summary(self):
+        from scripts.release import release_summary
+        for heading in ("新增功能", "问题修复"):
+            text = f"## v5.0.0-rc.1\n### {heading}\n\n- 更新内容\n"
+            self.assertEqual(release_summary(text, "5.0.0-rc.1"), f"### {heading}\n\n- 更新内容")
+        with self.assertRaisesRegex(ValueError, "CHANGELOG"):
+            release_summary("## 1.0.0\n### 新增功能\n- 旧版内容", "1.0.1")
+
+    def test_publisher_uses_generated_notes(self):
+        from scripts.release import release_notes
+        notes = release_notes()
+        self.assertRegex(notes, r"^### (新增功能|问题修复)\n\n- ")
+        self.assertTrue(notes.endswith(read("docs/RELEASE.md").strip()+"\n"))
+        self.assertNotIn("### 其他改进", notes)
+        self.assertIn(r"dist\RELEASE.md", read("scripts/publish.ps1"))
+        self.assertIn("--notes-file $notes", read("scripts/publish.ps1"))
