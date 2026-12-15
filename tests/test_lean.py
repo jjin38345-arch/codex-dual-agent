@@ -1,4 +1,4 @@
-"""Budget, compatibility and hook isolation regressions with synthetic rooms only."""
+"""Current tool surface, budget and hook regressions with synthetic rooms only."""
 import subprocess
 import sys
 
@@ -18,59 +18,72 @@ class ToolVisibility(RoomTest):
         return {t["name"] for t in mcp.result({"id":1,"method":"tools/list"},
                 self.lib,side,None,view)["result"]["tools"]}
 
-    def toggle(self,on):
-        return self.call(PANEL,"setToolPreferences",legacy=on,confirm=True)
-
-    def test_core_default_both_hosts_and_optional_native_views(self):
-        names={"room_"+n for n in ("pair","context","search","send","task","claim","report","control")}
-        self.assertEqual(mcp.CORE,names)
+    def test_only_current_tools_even_with_old_preferences(self):
+        expected={"room_"+n for n in ("pair","context","search","send","task","claim","report","control")}
+        self.assertEqual(set(mcp.NAMES),expected)
+        stale=home()/"tool-visibility.json"
+        atomic(stale,dumps({"legacy":True}))
         for side in SIDES:
-            self.assertEqual(self.listed(side),names)
-            self.assertEqual(self.listed(side,True),names|{"room_center","room_ui"})
+            self.assertEqual(self.listed(side),expected)
+            self.assertEqual(self.listed(side,True),expected|{"room_center","room_ui"})
+        self.assertLess(len(dumps(mcp.tools()).encode()),6400)
+        self.assertEqual(read_json(stale),{"legacy":True})
+
+    def test_retired_calls_never_reach_dispatch_or_room(self):
+        before=self.snap()
+        for command in ("doctor","probe","session","guard","sync","dispatch","watch","peek"):
+            name="codex_"+command
+            with self.subTest(name=name):
+                request={"id":1,"method":"tools/call","params":{"name":name,"arguments":{}}}
+                with patch("core.mcp.dispatch") as send:
+                    for side in SIDES:
+                        self.assertTrue(mcp.result(request,self.lib,side,None)["result"]["isError"])
+                    send.assert_not_called()
+                with patch("core.service.operate") as operate:
+                    self.assertRaises(Problem,self.call,"agy",name)
+                    operate.assert_not_called()
+        after=self.snap()
+        for k in ("tasks","outbox","files","seq","state","epoch"):
+            self.assertEqual(after[k],before[k])
+
+    def test_no_preferences_endpoint_or_switch(self):
+        self.assertNotIn("toolPreferences",panel(self.lib,"list",{}))
+        for op in ("toolPreferences","setToolPreferences"):
+            self.assertRaises(Problem,panel,self.lib,op,{"legacy":True,"confirm":True})
         self.assertFalse((home()/"tool-visibility.json").exists())
-        size=len(dumps(mcp.tools()).encode())
-        self.assertLess(size,6400)
-        self.assertEqual(self.toggle(True),{"legacy":True,"count":16})
-        self.assertLess(size/len(dumps(mcp.tools()).encode()),.65)
-        for side in SIDES:
-            self.assertEqual(self.listed(side),set(mcp.NAMES))
-        self.assertEqual(self.toggle(False),{"legacy":False,"count":8})
-        self.assertEqual(self.listed(),names)
+        js=(Path(__file__).resolve().parents[1]/"ui/panel.js").read_text(encoding="utf8")
+        for value in ("toolPreferences","setToolPreferences","legacyTools","旧版 MCP 工具"):
+            self.assertNotIn(value,js)
 
-    def test_disabled_cached_call_fails_without_dispatch(self):
-        request={"id":1,"method":"tools/call","params":{"name":"codex_session","arguments":{"action":"status"}}}
-        def invoke():
-            return mcp.result(request,self.lib,"codex",None)["result"]
-        with patch("core.mcp.dispatch") as send:
-            self.assertTrue(invoke()["isError"])
-            send.assert_not_called()
-        self.toggle(True)
-        self.assertFalse(invoke()["isError"])
-        self.toggle(False)
-        self.assertTrue(invoke()["isError"])
-
-    def test_no_agent_switch_and_invalid_settings_fail_closed(self):
-        self.assertRaises(Problem,self.call,PANEL,"setToolPreferences",legacy=True)
-        self.assertRaises(Problem,self.call,PANEL,"setToolPreferences",legacy="true",confirm=True)
-        req={"id":1,"method":"tools/call","params":{"name":"setToolPreferences",
-             "arguments":{"legacy":True,"confirm":True}}}
-        self.assertTrue(mcp.result(req,self.lib,"agy",None)["result"]["isError"])
-        for value in ('{','null','[]','{"legacy":"true"}','{"legacy":1}'):
-            atomic(home()/"tool-visibility.json",value)
-            self.assertEqual(self.listed(),mcp.CORE)
-
-    def test_setting_persists_across_stdio_restarts_and_preserves_cli(self):
-        for enabled in (False,True,False):
-            self.toggle(enabled)
-            for side in SIDES:
-                res=subprocess.run([sys.executable,"-B","-X","utf8","-m","core","mcp",side],
-                    input=dumps({"id":1,"method":"tools/list"})+"\n",capture_output=True,check=True,
-                    timeout=8,encoding="utf8",**app_args())
-                names={t["name"] for t in json.loads(res.stdout)["result"]["tools"]}
-                self.assertEqual(names,set(mcp.NAMES) if enabled else mcp.CORE)
-        res=subprocess.run([sys.executable,"-B","-X","utf8","-m","core","session","status"],
+    def test_retired_cli_commands_refused_and_current_diagnostics_available(self):
+        import contextlib
+        import io
+        from core.__main__ import main
+        for name in ("probe","session","guard","sync","dispatch","watch","peek"):
+            with self.subTest(name=name),contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit) as err:
+                main([name])
+            self.assertEqual(err.exception.code,2)
+        with contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            main(["doctor","--allowlist","unused"])
+        res=subprocess.run([sys.executable,"-B","-X","utf8","-m","core","doctor"],
                 capture_output=True,check=True,timeout=8,encoding="utf8",**app_args())
-        self.assertFalse(json.loads(res.stdout)["bound"])
+        self.assertEqual(json.loads(res.stdout)["version"],mcp.__version__)
+        self.assertEqual(main(["list"])["rooms"][0]["id"],self.rid)
+
+    def test_retired_modules_absent_from_both_bundles(self):
+        from scripts.assemble import assemble
+        from scripts.release import whitelist
+        root=Path(__file__).resolve().parents[1]
+        for name in ("core/legacy.py","plugins/shared/codex_bridge.py"):
+            self.assertNotIn(name,whitelist())
+            self.assertFalse((root/name).exists())
+        agy,market=assemble(self.base/"plugins",sys.executable)
+        for target in (agy,market/"plugins"/"codex-dual-agent"):
+            self.assertFalse(any(target.rglob("codex_bridge.py")))
+            self.assertFalse((target/"core/legacy.py").exists())
+            self.assertTrue((target/"core/doctor.py").is_file())
+            self.assertTrue((target/"core/mcp.py").is_file())
+            self.assertTrue((target/"entry.py").is_file())
 
 
 class LeanContext(RoomTest):
@@ -250,18 +263,14 @@ class HintEdges(RoomTest):
         self.assertTrue(handle("agy","PreInvocation",dict(user,modelName="changed"),self.lib))
         self.assertTrue(self.call("agy","room_context")["recover"])
 
-    def test_compatibility_never_grants_new_file_access(self):
+    def test_chat_only_cannot_use_project_tools(self):
         cfg=self.call(PANEL,"editGet")
         cfg["config"]["access"]["agy"]="chat"
         edit=dict(config=cfg["config"],stamp=cfg["stamp"],requestId=token(),confirm=True)
         plan=self.call(PANEL,"editPreview",**edit)
         self.call(PANEL,"editSave",plan=plan["plan"],**edit)
         self.refresh()
-        self.call(PANEL,"setToolPreferences",legacy=True,confirm=True)
-        p=self.roots["agy"]/"message.md"
-        p.write_text("test content",encoding="utf8")
         with self.assertRaisesRegex(Problem,"未授权"):
-            self.call("agy","codex_dispatch",threadId=self.ids["codex"],allowlist=self.ids["codex"],
-                      taskId="prior",promptFile="message.md",noWait=True)
+            self.call("agy","room_claim",action="inspect",path="message.md")
         self.assertFalse(self.snap()["tasks"])
         self.assertFalse(self.snap()["outbox"])

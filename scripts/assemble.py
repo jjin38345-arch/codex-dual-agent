@@ -57,7 +57,6 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
         cp(shared/"entry.py",dest/"entry.py")
         sk=dest/"skills"/NAME
         cp(shared/"SKILL.md",sk/"SKILL.md")
-        cp(shared/"codex_bridge.py",sk/"scripts"/"codex_bridge.py")
         if component=="codex":
             cp(shared/"openai.yaml",sk/"agents"/"openai.yaml")
         if (SOURCE/"LICENSE").exists():
@@ -72,10 +71,10 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
             # Codex 0.177.1 lists hooks but omits local stdio on the schema 1.0 loader.
             # Materialize one supported Codex manifest, never two competing definitions.
             cfg=load(dest/"plugin.json")
-            legacy={k:cfg[k] for k in ("name","description","version","author","license")}
-            legacy.update(interface=cfg["extensions"]["com.openai"]["interface"],skills="./skills/",
+            manifest={k:cfg[k] for k in ("name","description","version","author","license")}
+            manifest.update(interface=cfg["extensions"]["com.openai"]["interface"],skills="./skills/",
                           hooks="./hooks/hooks.json",mcpServers="./.mcp.json")
-            save(dest/".codex-plugin/plugin.json",legacy)
+            save(dest/".codex-plugin/plugin.json",manifest)
             (dest/"plugin.json").unlink()
             mcp.unlink()
             mcp=dest/".mcp.json"

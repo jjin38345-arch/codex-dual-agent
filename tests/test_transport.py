@@ -5,7 +5,6 @@ from core.host import LocalServer
 from core.adapters import send_native
 from core.delivery import deliver
 from core.hooks import handle
-from core.legacy import call
 import http.client
 import threading
 import subprocess
@@ -23,7 +22,7 @@ class TransportTest(RoomTest):
                                   input="".join(dumps(d)+"\n" for d in data),encoding="utf8",
                                   capture_output=True,check=True,**app_args())
             out={r["id"]:r["result"] for r in map(json.loads,result.stdout.splitlines())}
-            self.assertEqual({t["name"] for t in out[2]["tools"]},mcp.CORE)
+            self.assertEqual({t["name"] for t in out[2]["tools"]},set(mcp.NAMES))
             self.assertEqual(len(out[2]["tools"]),8)
             self.assertFalse(out[3]["isError"])
             self.assertEqual(out[1]["serverInfo"]["version"],mcp.__version__)
@@ -80,22 +79,6 @@ class TransportTest(RoomTest):
         self.idle_for_delivery("codex")
         deliver(self.lib,self.rid,"codex",send=fake)
         self.assertEqual(self.snap()["outbox"][0]["state"],"received")
-
-    def test_legacy_compatibility(self):
-        a={"room":self.rid,"epoch":1,"ref":self.refs["agy"],"threadId":self.ids["codex"],
-           "allowlist":self.ids["codex"],"taskId":"OLD-01","promptText":"起草","noWait":True}
-        q=call(self.lib,"agy","codex_dispatch",a)
-        w=call(self.lib,"agy","codex_watch",a)
-        self.assertEqual(q["task_id"],w["task_id"])
-        self.assertEqual(q["status"],"running")
-        self.assertEqual(len(self.snap()["outbox"]),1)
-        self.assertRaises(Problem,call,self.lib,"agy","codex_dispatch",dict(a,allowlist=""))
-        p=self.roots["agy"]/"original.txt"
-        p.write_text("first")
-        g=dict(a,action="snapshot",paths=[str(p)],manifest="guard.json")
-        self.assertEqual(call(self.lib,"agy","codex_guard",g)["file_count"],1)
-        p.write_text("second")
-        self.assertFalse(call(self.lib,"agy","codex_guard",dict(g,action="verify"))["ok"])
 
     def test_local_auth_and_sidecar(self):
         for sidecar in (False,True):

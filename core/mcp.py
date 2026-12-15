@@ -8,7 +8,7 @@ import sys
 import threading
 
 from . import __version__
-from .base import Problem, atomic, dumps, home, need, read_json
+from .base import Problem, dumps, need
 from .service import dispatch
 
 DEFAULTS = "room ref epoch"
@@ -32,24 +32,11 @@ NAMES = {
 "room_control":("查状态、报能力、记决策或暂停。审批仅限用户。",
                 MUT+" action task text decision model effort window vision web network write skills tools load environments environment",
                 "status decision invalidate pause profile"),
-"codex_doctor":("检查双端插件、Sidecar 和本地服务，不读取聊天。","codexHome sessionsDir",""),
-"codex_probe":("读取配对线程最近报告的能力。",DEFAULTS+" threadId allowlist conversationId sessionsDir",""),
-"codex_session":("旧绑定入口。配对及解绑需在共享面板核对。",
-                 DEFAULTS+" action conversationId threadId allowlist primaryDir mirrorDir readonlyZones roleMode",
-                 "bind status unbind"),
-"codex_guard":("在私有库登记并核对文件快照。",DEFAULTS+" action manifest paths includeLocks","snapshot verify"),
-"codex_sync":("比较已授权目录，写入须有提交版本。",DEFAULTS+" primaryDir mirrorDir files direction apply noBackup",""),
-"codex_dispatch":("兼容旧任务编号的派单。仅从 AGY 向已配对的 Codex。",
-                  DEFAULTS+" threadId taskId allowlist promptText promptFile stateDir handoffDir waitSeconds "
-                  "idleTimeoutSeconds noWait force conversationId sessionsDir",""),
-"codex_watch":("按原任务号查状态，不重新派单。",
-               DEFAULTS+" threadId taskId allowlist stateDir waitSeconds idleTimeoutSeconds pollInterval anyTurn sessionsDir",""),
-"codex_peek":("查看配对线程最近可见消息。",DEFAULTS+" threadId allowlist lines sessionsDir","")
 }
-TYPES = {"integer":"rev epoch seq offset length limit after before decision lines window load",
-         "number":"from to waitSeconds idleTimeoutSeconds pollInterval",
-         "boolean":"missing recover versions complex scopeChange draft sync includeLocks apply noBackup noWait force anyTurn vision web network environment",
-         "array":"items skills tools environments paths files readonlyZones steps"}
+TYPES = {"integer":"rev epoch seq offset length limit after before decision window load",
+         "number":"from to",
+         "boolean":"missing recover versions complex scopeChange draft sync vision web network environment",
+         "array":"items skills tools environments steps"}
 REQUIRED = {"room_send":["text"],"room_report":["action","task","rev"],"room_task":["action"],
             "room_control":["action"],"room_claim":["action"],"room_pair":["action"]}
 ENUMS = {"to":["codex","agy"],"lead":["codex","agy"],"owner":["codex","agy"],
@@ -57,38 +44,9 @@ ENUMS = {"to":["codex","agy"],"lead":["codex","agy"],"owner":["codex","agy"],
          "reason":["update","question","reply","review","blocked","request"]}
 
 
-def legacy_enabled():
-    """Shared by the two plugin adapters. Malformed preferences stay in core mode."""
-    path=home()/"tool-visibility.json"
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size>4096:
-            return False
-        prefs=read_json(path,{})
-        return isinstance(prefs,dict) and prefs.get("legacy") is True
-    except (OSError,ValueError):
-        return False
-
-
-def preferences(args=None):
-    if args is not None:
-        need(args.get("confirm") is True and type(args.get("legacy")) is bool,
-             "请在协作中心确认旧版工具设置。")
-        path=home()/"tool-visibility.json"
-        need(path.resolve()==path and not path.is_symlink(),"插件设置路径异常，未修改。")
-        atomic(path,dumps({"legacy":args["legacy"]}))
-    legacy=legacy_enabled()
-    return {"legacy":legacy,"count":len(NAMES) if legacy else len(CORE)}
-
-
-CORE=frozenset(name for name in NAMES if name.startswith("room_"))
-
-
 def tools():
-    legacy=legacy_enabled()
     result=[]
     for name,(description,fields,actions) in NAMES.items():
-        if name not in CORE and not legacy:
-            continue
         props={}
         for key in fields.split():
             typ=next((n for n,names in TYPES.items() if key in names.split()),"string")
@@ -151,7 +109,6 @@ def result(request,lib,side,session,app=None):
             if app and name in ("room_center","room_ui"):
                 return dict(out,result=app.handle(lib,name,a))
             need(name in NAMES and isinstance(a,dict),"工具名或参数无效")
-            need(name in CORE or legacy_enabled(),"旧版工具未启用。请在设置 → 协作与诊断中按需开启。")
             need(set(a).issubset(set(NAMES[name][1].split())),"传入了未定义的参数")
             resp=dispatch(lib,side,name,a,host_session=session)
             data={"content":[{"type":"text","text":dumps(resp)}],"isError":False}
@@ -173,7 +130,7 @@ def serve(lib,side):
         params=req.get("params")
         name=params.get("name") if isinstance(params,dict) else None
         if (req.get("method")=="tools/call" and isinstance(name,str) and not os.getenv("CDA_OFFLINE") and
-                (name in CORE or name=="room_center" or (name in NAMES and legacy_enabled()))):
+                (name in NAMES or name=="room_center")):
             from .host import ensure_host
             try:
                 ensure_host(lib)

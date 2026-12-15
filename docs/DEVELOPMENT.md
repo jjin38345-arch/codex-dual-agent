@@ -31,7 +31,7 @@ Codex 适配 [本地插件](https://developers.openai.com/plugins/build/plugins)
 | room_report | 独立意见、综合提案、执行进度、阻塞、交付、复核 |
 | room_control | 状态、能力、决策、撤回和暂停 |
 
-普通连接还保留 8 个 `codex_*` 名称。只有协商了 Apps 协议的宿主才额外注册 `room_center` 和仅应用可见的 `room_ui`。人类确认类动作经本机面板或受限视图执行。不要从聊天文本推定已获确认。
+普通连接只注册上表中的 8 个工具。只有协商了 Apps 协议的宿主才额外注册 `room_center` 和仅应用可见的 `room_ui`。人类确认类动作经本机面板或受限视图执行。不要从聊天文本推定已获确认。
 
 每个房间绑定两个唯一会话。钩子仅向匹配的当前会话提供房间地址。新任务通知仅含不可预测的编号。变更时核对 epoch 和任务 rev，同一次重试带相同 requestId。暂停、转交和范围变化让旧通知过期。已排队且未收到回执的任务不会自动再投。投递协议不承诺网络或宿主的严格一次执行。
 
@@ -56,7 +56,7 @@ python -B -X utf8 scripts/verify_host.py
 
 `scripts/check_pair.py` 只能用于用户明确选定的已有测试聊天。传入 `--codex`、`--agy` 与 `--confirm` 可建立仅限会话的本地测试空间。只有额外指定 `--send both` 才请求两个客户端回复，首次每端各一条，默认不重发。不要用科研工作聊天做冒烟测试。
 
-v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doctor、probe、session、guard、sync、dispatch、watch、peek。使用当前房间与白名单。绑定和解绑由面板核对，旧派单映射到 v4 任务，旧回执保留在原目录。兼容参数不会绕过新版保护，例如同步始终保留备份，旧 force 不能重复派单。guard 的清单按指定名称映射到私有目录。
+当前命令行入口为 `python -B -X utf8 -m core`。用 `--help` 查看命令，`doctor` 只执行新版插件诊断。旧版命令行脚本与单向派单接口已移除。旧配对数据仍可由用户决定是否导入。
 
 ## 发布
 
@@ -80,12 +80,12 @@ v3 CLI 入口在 `skills/codex-dual-agent/scripts/codex_bridge.py`，保留 doct
 - 回滚使用安装器上次的完整插件备份，数据目录保持当前值。回滚前暂停未完成任务，保留新版本数据。旧版本不具备新建队列和任务图调度能力，重新安装新版后再恢复。
 - 开发验收使用临时目录、合成原生 ID 与宿主替身。安装验证使用 scripts/deploy.py install --lab 和对应的 uninstall --lab。严格校验与打包命令为 python -B -X utf8 scripts/release.py。真实测试必须使用用户指定的专用会话和明确调用预算。
 
-## 4.3.1 工具与上下文
+## 4.3.2 工具与上下文
 
-- `core/mcp.py` 在默认清单中只列出核心工具。面板开关保存在本插件个人目录的 `tool-visibility.json`，读取失败时按关闭处理。普通模型工具不能直接更改开关。兼容模式沿用旧接口的配对和版本检查。内嵌视图按宿主能力协商。
+- `core/mcp.py` 只声明双向协作工具。旧开关和旧请求不再生效。内嵌视图按宿主能力协商。
 - `room_context` 的正文按任务负载、复核、续读与恢复动态裁剪。保留原来的游标、未展示内容的偏移、权限及独立验收。预算是本地估算值，不等于整次模型请求的计费量。
 - 已安装相同主次版本且数据库结构相同时，可用 `python -B -X utf8 scripts/deploy.py install --plugin-only` 备份并切换本插件，跳过历史补录。若有活动租约、待投递消息或未完成的编辑则停止。进行中的任务须先在共享面板暂停会话，单凭宿主空闲或租约超时不能替代暂停。普通更新与迁移仍在任务完成后进行。
-- 用 `python -B -m unittest tests.test_lean` 验证工具可见性、命令行兼容、通知去重、历史续读和预算。
+- 用 `python -B -m unittest tests.test_lean` 验证工具清单、旧请求拒绝、命令行诊断、通知去重、历史续读和预算。
 
 ## 4.3 兼容与恢复
 

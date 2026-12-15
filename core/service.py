@@ -256,9 +256,8 @@ def dispatch(lib, side, name, a, *, host_session=None):
                     "hint":"在本机面板创建或配对聊天。历史内容不能批准配对。"}
         need(action=="status", "请在本机面板配对")
         name="room_control"
-    if name.startswith("codex_"):
-        from .legacy import call
-        return call(lib,side,name,a,host_session=host_session)
+    need(name in ("room_context","room_search","room_send","room_task","room_claim","room_report","room_control"),
+         "未知协作工具")
     rid = a.get("room")
     if name=="room_context" and host_session and not rid and not a.get("notice") and not a.get("ref"):
         # Only the session provided by the host can recover the current binding.
@@ -436,9 +435,6 @@ def configure_roots(lib,rid,a):
 
 
 def panel(lib, name, a):
-    if name in ("toolPreferences","setToolPreferences"):
-        from .mcp import preferences
-        return preferences(a if name=="setToolPreferences" else None)
     if name in ("editGet","editPreview","editSave","editCancel"):
         from .editing import edit
         return edit(lib,name,a)
@@ -477,7 +473,7 @@ def panel(lib, name, a):
         return maintenance(lib,name,a)
     if name=="list":
         from .spaces import catalog
-        return {"version":__version__,"rooms":catalog(lib),"data":str(lib.root),"spaceMenu":True,"toolPreferences":True}
+        return {"version":__version__,"rooms":catalog(lib),"data":str(lib.root),"spaceMenu":True}
     if name=="offer":
         return lib.offer(a["side"],a["session"])
     if name=="preview":

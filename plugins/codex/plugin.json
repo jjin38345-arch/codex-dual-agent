@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "codex-dual-agent",
-  "version": "4.3.1",
+  "version": "4.3.2",
   "description": "Create or pair Codex and Antigravity conversations. Share local history, split authorized work and independently verify deliverables.",
   "author": {
     "name": "Dual Agent contributors"

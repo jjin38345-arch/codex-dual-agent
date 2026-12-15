@@ -116,7 +116,7 @@ class BatchTest(RoomTest):
         batches.maintain(self.lib,self.rid)
         self.assertTrue(all(v["state"]=="released" for v in self.snap()["files"]))
 
-    def test_legacy_readonly_sync(self):
+    def test_batch_keeps_unexpected_user_edits(self):
         f=self.call(PANEL,"editGet")
         self.assertEqual(f["config"]["access"]["codex"],"edit")
         a=self.op("claim",[{"path":"q.txt"}])

@@ -23,7 +23,7 @@ from core.updates import asset_name,extract_release
 ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gitattributes install.ps1 "
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
-    "core":"__init__ __main__ access batches adapters appview base context creation native desktop agenda intent delivery doctor editing files history hooks host legacy "
+    "core":"__init__ __main__ access batches adapters appview base context creation native desktop agenda intent delivery doctor editing files history hooks host "
            "maintenance mcp presence schema service spaces store updates upgrade workflow",
     "scripts":"assemble check_pair deploy release verify_host",
     "tests":"__init__ support test_workflow test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_batches test_quiet test_lean",
@@ -43,7 +43,6 @@ plugins/antigravity/sidecars/room/sidecar.json
 plugins/codex/hooks/hooks.json
 plugins/codex/mcp.json
 plugins/codex/plugin.json
-plugins/shared/codex_bridge.py
 plugins/shared/entry.py
 plugins/shared/openai.yaml
 plugins/shared/SKILL.md
