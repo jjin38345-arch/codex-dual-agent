@@ -19,11 +19,11 @@ description: 用户明确要求配对、在已配对聊天中协作或收到有�
 - 由发起方牵头。明确协作且未登记时用 room_task collaborate 提交用户原话 text、constraints 和 verification。指定先看方案或直接执行只影响本次，继续工作用 recover 指定阶段或任务号。多个候选先核对。重复请求沿用 requestId。
 - 用 room_control profile 报告已核实的模型、工具、技能、环境、权限和负载。必要时用 room_task decompose，给出 steps 的 key、text、input、output、verification、after，可附 preferred、skills 和 requires。换模型后重新核实能力。
 - 用 room_report 推进。先独立调查并提交 opinion，再由牵头方 propose 写明分歧、成本、风险和验收标准。需批准时等待用户确认。方向、预算、权限或范围重大变化时 replan，避免重复申请已有授权。
-- assigned 后 start，progress 记录检查点，support 请求支援，确认阻塞后 block 说明 cause、已有进度及遗留问题。易主即停止旧授权写入。工作中合并获取新增待办。独立问题用 room_send question 和新 requestId，回复用 reply 和对应的 replyTo，update 只归档。不轮询、不回声。
+- assigned 后 start。普通进度只在原聊天汇报，插件静默记录。仅关键交接需额外记录时用 progress，support 请求支援，确认阻塞后 block 说明 cause、已有进度及遗留问题。易主即停止旧授权写入。收到新待办时一次合并获取。单端计算、等待和常规进展期间不定时调用 room_context、status 或 progress。自动记录仅作恢复线索，先核对实际成果。独立问题用 room_send question 和新 requestId，回复用 reply 和对应的 replyTo，update 只归档。不轮询、不回声。
 - 执行者 submit 提交 text、verification，复核者先根据原要求和证据独立 assess，再比较结论并 accept 或 rework，附判断和核验依据。最多返工两轮。依赖通过后牵头方整合，单步且范围、成果、证据和版本未变可复用验收，最终一次交付。要求暂停立即 room_control pause。
 
 ## 工作区
 
-- 仅聊天不授权文件，只读不写入。写前 room_claim claim，按相对路径单写入，保留 base。commit 提供 base、实际 SHA-256 和 draft。按要求使用修订副本，Office 优先副本。跨目录 sync 仅限交接清单。冲突保留双方版本，不绕过文件保护。
+- 仅聊天不授权文件，只读不写入。写前 room_claim claim，按相对路径单写入，保留 base。运行中的明确步骤由后台按活动续期，不定时调用 renew、inspect 或重复领取来保活。仅在实际编辑或交接遇到过期、冲突时核验现状，过期需重新领取。未修改用 release，commit 提供 base、实际 SHA-256 和 draft。按要求使用修订副本，Office 优先副本。跨目录 sync 仅限交接清单。冲突保留双方版本，不绕过文件保护。
 - 多文件优先 batch，同一 task、rev、epoch 下 items 每批最多 100 项，明确 action、path 和所需基线，可标注 source、generated 或 archive。仅重试失败项。移走用 reconcile 核对 base、movedTo。用户已同意删除且文件缺失时传 missing=true 与 note，仅核对不删除。
 - 仅当 room_context 返回 desktopProject 且用户选择自动关联时，用宿主 list_projects、list_threads 核对唯一目录、原名和未分组聊天编号，再 move_thread_to_project 并读回确认。有歧义或已有归属不移动，不修改原生文件。

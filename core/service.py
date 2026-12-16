@@ -233,6 +233,19 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
         if get(db,"pendingEdit") and name=="room_report":
             need(a.get("action")!="start","请等待配置生效后再开始下一步")
         result = route(db,lib.path(rid),actor,name,a,conflicts)
+        if not is_panel:
+            from .background import bind
+            if name in ("room_task","room_report") and a.get("action")=="start":
+                bind(db,actor,a["task"])
+            elif name=="room_claim" and (a.get("action","claim")=="claim" or
+                    any(i.get("ok") and i.get("action")=="claim" for i in result.get("items",[]))):
+                bind(db,actor,a["task"])
+            elif name=="room_context" and result.get("recover"):
+                from .background import running_step
+                step=running_step(db,actor)
+                if step and (a.get("task")==step["id"] or
+                        any(i.get("task")==step["id"] for i in result.get("next",[]))):
+                    bind(db,actor,step["id"],recovered=True)
         if key:
             db.execute("INSERT INTO requests VALUES(?,?,?)",(key,sig,dumps(result)))
     if name == "room_control" and a.get("action") == "unbind":

@@ -59,7 +59,7 @@ python -B -X utf8 scripts/verify_host.py
 | 检查项 | 如何判断 |
 | --- | --- |
 | 安装版本 | `doctor` 的 `codexInstalled` 为真，`agyVersion` 与目标版本一致。`verify_host.py` 返回的 `version` 也应匹配 |
-| Codex | `enabled` 为真，`mcp` 含 `dual_room`。v4.3.5 应识别 8 个钩子和 8 个核心协作工具。支持内嵌面板的宿主可另列出界面入口。请用户自行在桌面端「设置 → 钩子」或终端版 `/hooks` 审阅 `codex-dual-agent@dual-agent-local` |
+| Codex | `enabled` 为真，`mcp` 含 `dual_room`。v4.3.6 应识别 8 个钩子和 8 个核心协作工具。支持内嵌面板的宿主可另列出界面入口。请用户自行在桌面端「设置 → 钩子」或终端版 `/hooks` 审阅 `codex-dual-agent@dual-agent-local` |
 | Antigravity | `sidecarConfigured` 表示已配置。`sidecarOnline`、`agentapi` 表示当前连接情况。未就绪时提示用户重新加载插件，检查 **设置 → 协作与诊断** |
 | 面板 | 提示用户直接点击 Antigravity 左侧栏的 **协作中心**。备用入口为随包的 `Open-Panel.cmd` |
 

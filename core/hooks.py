@@ -6,6 +6,7 @@ import sys
 import uuid
 
 from .adapters import model_profile
+from . import background
 from .base import Problem, data_root, dumps, get, need, now, one, put, scalar
 from .context import checkpoint, hint
 from .presence import observe
@@ -71,6 +72,7 @@ def handle(side, event, payload, lib=None):
         track=access(db,side)!="chat"
     if event in ("PreToolUse","PostToolUse"):
         paths = edits(side,payload) if track else []
+        call=str(payload.get("tool_use_id") or (payload.get("toolCall") or {}).get("id") or "")
         if event=="PostToolUse":
             with lib.connect(rid) as db:
                 if get(db,"room")["state"]!="active":
@@ -78,7 +80,7 @@ def handle(side, event, payload, lib=None):
                 observe(db,side,"busy","tool")
                 db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
                 if paths:
-                    guard_after(db,side,paths,payload.get("cwd"))
+                    guard_after(db,side,paths,payload.get("cwd"),call)
                 extra=hint(db,side,tool=True)
                 if extra:
                     if side=="codex":
@@ -88,8 +90,8 @@ def handle(side, event, payload, lib=None):
         if not paths:
             return {}
         try:
-            with lib.connect(rid,False) as db:
-                guard_write(db,side,paths,payload.get("cwd"))
+            with lib.connect(rid) as db:
+                guard_write(db,side,paths,payload.get("cwd"),call)
         except (Problem,OSError) as exc:
             if event=="PreToolUse":
                 return deny(side,str(exc) if isinstance(exc,Problem) else "无法验证文件所有权")
@@ -103,6 +105,8 @@ def handle(side, event, payload, lib=None):
                     if side=="agy" and get(db,"checkedPrompt:"+side):
                         put(db,"checkedPrompt:"+side,"")
                     still=payload.get("continuationActive") or payload.get("fullyIdle") is False
+                    if not still:
+                        background.boundary(db,side,None,now(),ended=True)
                     observe(db,side,"busy" if still else "idle","hook")
                     db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
         if event in ("Interrupt","PreCompact","PostCompact"):
@@ -124,6 +128,10 @@ def handle(side, event, payload, lib=None):
         if get(db,"room")["state"] != "active":
             return {}
         if event in ("UserPromptSubmit","PreInvocation"):
+            turn=(payload.get("turn_id") if side=="codex" else
+                  payload.get("userMessageId") or payload.get("user_message_id") or message.strip())
+            if turn or side=="codex":
+                background.boundary(db,side,turn,now())
             observe(db,side,"busy","hook")
         peer = one(db,"SELECT * FROM peers WHERE side=?",side)
         changed = bool(model and model != peer["model"])

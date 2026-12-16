@@ -7,7 +7,7 @@
     <a href="#怎么用">使用流程</a> ·
     <a href="#主要功能">主要功能</a> ·
     <a href="#ai-安装">AI 安装</a> ·
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/codex-dual-agent-4.3.5-windows.zip">下载 Windows 版</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip">下载 Windows 版</a> ·
     <a href="docs/GUIDE.md">图文指南</a> ·
     <a href="docs/README_EN.md">English</a>
   </p>
@@ -66,7 +66,7 @@
 
 ### 手动安装
 
-下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/codex-dual-agent-4.3.5-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.5/codex-dual-agent-4.3.5-windows.zip.sha256)，[校验](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip.sha256)，[校验](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
 
 安装后，重新加载两端插件，在 Codex 桌面端 **设置 → 钩子 → 双向协作** 审阅本插件。协作时请保持两个客户端和插件可用。
 

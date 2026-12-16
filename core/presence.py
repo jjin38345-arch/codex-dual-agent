@@ -13,6 +13,9 @@ def observe(db, side, state, source, at=None):
         return
     if source=="tool" and current.get("state")=="busy" and now()-current["at"]<8:
         return
+    if state=="idle":
+        from .background import stop
+        stop(db,side)
     if state=="busy" and get(db,"allowOnce:"+side):
         put(db,"allowOnce:"+side,{})
     started=at if current.get("state")!=state else current.get("since",at)

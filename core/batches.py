@@ -4,8 +4,9 @@ import sqlite3
 
 from .access import allow, access
 from .base import Problem, SIDES, get, need, now, one, scalar, rows, fingerprint, dumps
-from .files import claim, checked, digest, relative, roots, locks, LEASE
+from .files import claim, checked, digest, relative, roots, lease_paths, verify_lease, file_stamp, LEASE
 
+POLICY="执行中按活动自动续期。无需定时 renew、查上下文或重复报进度。过期先核对再领取。"
 OPS=("inspect","claim","renew","commit","release","reconcile")
 FIELDS={"action","path","base","hash","note","draft","sync","movedTo","missing","category"}
 
@@ -55,6 +56,8 @@ def run(db,folder,actor,args,blocked=()):
                 result=claim(db,folder,actor,item)
             if not batch:
                 db.execute("RELEASE file_op")
+                if item["action"] in ("claim","renew"):
+                    result["leasePolicy"]=POLICY
                 return result
             compact={k:v for k,v in result.items() if k in ("path","state","version","base","hash","expires","requireDraft","movedTo")}
             if result.get("requireDraft"):
@@ -71,7 +74,10 @@ def run(db,folder,actor,args,blocked=()):
         finally:
             if batch:
                 db.execute("RELEASE file_op")
-    return {"items":results,"succeeded":sum(x["ok"] for x in results),"failed":sum(not x["ok"] for x in results)}
+    output={"items":results,"succeeded":sum(x["ok"] for x in results),"failed":sum(not x["ok"] for x in results)}
+    if any(r["ok"] and r["action"] in ("claim","renew") for r in results):
+        output["leasePolicy"]=POLICY
+    return output
 
 
 def clear_before_submit(db,task):
@@ -90,36 +96,66 @@ def clear_before_submit(db,task):
     raise Problem(f"还有 {len(held)} 个文件需要交接，请使用 room_claim batch。"+"、".join(problems))
 
 
+def due(db):
+    stamp=now()
+    return get(db,"room")["state"]=="active" and scalar(db,"SELECT 1 FROM files WHERE state='claimed' "
+                  "AND expires>? AND expires<=? LIMIT 1",stamp,stamp+LEASE/3)
+
+
+def eligible(db):
+    from .background import active
+    from .agenda import auto, choose, spec
+    ready={}
+    for side in SIDES:
+        work=active(db,side)
+        if not work or access(db,side)!="edit":
+            continue
+        task=one(db,"SELECT * FROM tasks WHERE id=?",work["task"])
+        if auto(task) and task["parent"] and not choose(db,spec(task),side)["ready"]:
+            continue
+        stamp=now()
+        leases=rows(db,"SELECT f.* FROM files f JOIN versions v ON f.version=v.id AND f.base=v.hash "
+                    "AND f.task=v.task AND f.owner=v.owner AND f.path=v.path "
+                    "WHERE f.owner=? AND f.task=? AND f.revision=? AND f.epoch=? AND f.state='claimed' "
+                    "AND f.expires>? AND f.expires<=? ORDER BY f.expires",
+                    side,work["task"],work["rev"],work["epoch"],stamp,stamp+LEASE/3)
+        for row in leases:
+            ready[row["path"]]=(row,work["since"])
+    return ready
+
+
 def maintain(lib,rid):
-    """Never revive expired leases or leases of stopped, transferred or reconfigured tasks."""
+    """Hash without a writer lock, then revalidate each lease and file before extending it."""
     from .host import owner
     from .base import home
+    checked_files={}
     with lib.connect(rid,False) as db:
-        if get(db,"room")["state"]!="active" or not scalar(db,"SELECT 1 FROM files "
-             "WHERE state='claimed' AND expires BETWEEN ? AND ? LIMIT 1",now(),now()+LEASE/3):
-            return
-    with owner(home()/"file-ownership.lock"),lib.connect(rid) as db:
-        meta=get(db,"room")
-        if meta["state"]!="active":
-            return
-        for side in SIDES:
-            p=get(db,"presence:"+side,{})
-            if access(db,side)!="edit" or p.get("state")!="busy" or now()-p.get("at",0)>LEASE:
+        if not due(db):
+            return 0
+        for path,(row,since) in eligible(db).items():
+            try:
+                files=lease_paths(db,row["owner"],path)
+                checked_files[path]=(row,since,verify_lease(row,*files))
+            except (OSError,ValueError):
                 continue
-            leases=rows(db,"SELECT f.* FROM files f JOIN tasks t ON t.id=f.task "
-                "WHERE f.epoch=? AND f.revision=t.rev AND f.owner=t.owner AND t.owner=? AND t.stage='running' "
-                "AND f.state='claimed' AND f.expires>? AND f.expires<=? "
-                "AND (t.parent='' OR EXISTS(SELECT 1 FROM tasks a WHERE a.id=t.parent AND a.stage='running'))",
-                meta["epoch"],side,now(),now()+LEASE/3)
-            for row in leases:
-                try:
-                    p=checked(roots(db)[side],row["path"],meta["readonly"])
-                    locks(p)
-                    if digest(p)!=row["hash"]:
-                        continue
-                    db.execute("UPDATE files SET expires=? WHERE path=? AND expires>?",(now()+LEASE,row["path"],now()))
-                except (OSError,ValueError):
+    if not checked_files:
+        return 0
+    count=0
+    with owner(home()/"file-ownership.lock"),lib.connect(rid) as db:
+        for path,(row,since) in eligible(db).items():
+            saved=checked_files.get(path)
+            if not saved or saved[:2]!=(row,since):
+                continue
+            try:
+                files=lease_paths(db,row["owner"],path)
+                if saved[2]!={p:file_stamp(p) for p in files if p}:
                     continue
+                stamp=now()
+                count+=db.execute("UPDATE files SET expires=? WHERE path=? AND expires>?",
+                                  (stamp+LEASE,path,stamp)).rowcount
+            except (OSError,ValueError):
+                continue
+    return count
 
 
 def review_stamp(db,task):

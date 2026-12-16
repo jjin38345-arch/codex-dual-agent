@@ -17,7 +17,7 @@ TASK = MUT + " action task rev text"
 NAMES = {
 "room_pair":("查配对、开面板或生成配对码。paired=null 表示身份待核实。",
              "action session "+DEFAULTS,"panel code status"),
-"room_context":("取协作增量。通知传 notice，handled 即停。按 next 执行，page 续读。",
+"room_context":("按需取增量，勿轮询。通知传 notice，handled 即停。按 next 执行，page 续读。",
                 "room ref epoch notice task recover page",""),
 "room_search":("检索可见历史，按 seq、offset 读原文。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),
@@ -25,9 +25,9 @@ NAMES = {
 "room_task":("协作建单用 collaborate，recover 恢复，steps 拆解。",
              TASK+" lead owner parent goal constraints verification cost complex scopeChange steps",
              "collaborate recover decompose create status start assign transfer cancel retry replan"),
-"room_claim":("按相对路径管理文件。多文件用 batch 和 items。",
+"room_claim":("相对路径，批量用 batch 和 items。后台按活动续期，勿定时 renew。",
               MUT+" action task rev path base hash note draft sync items operation movedTo missing category","inspect claim renew commit release reconcile batch"),
-"room_report":("报告、交付与复核。先 assess 再验收，须附 verification。",
+"room_report":("普通进度自动记录。交付与复核附 verification，先 assess 再验收。",
                TASK+" differences cost risks verification cause","opinion propose start progress block support submit assess rework accept"),
 "room_control":("查状态、报能力、记决策或暂停。审批仅限用户。",
                 MUT+" action task text decision model effort window vision web network write skills tools load environments environment",

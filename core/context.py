@@ -6,6 +6,7 @@ import re
 from .base import (SIDES, atomic, dumps, get, need, now, one, put, rows, scalar)
 from .delivery import pending
 from .history import accept
+from .background import progress
 from .store import current_seq
 
 
@@ -53,6 +54,7 @@ def checkpoint(lib, rid):
             snap["stages"].append({"task":t["id"],"goal":t["text"][:500],"status":t["stage"],
                 "verification":s.get("verification","")[:500],"constraints":s.get("constraints","")[:500],
                 "completed":(t["accepted"] or t["result"])[:500],
+                "visibleUpdate":progress(db,t["id"],children=True),
                 "progress":one(db,"SELECT seq,substr(text,1,420) text FROM events WHERE kind='progress' AND "
                           "(task=? OR task IN (SELECT id FROM tasks WHERE parent=?)) ORDER BY seq DESC LIMIT 1",t["id"],t["id"]),
                 "next":rows(db,"SELECT id,owner,stage,substr(text,1,180) text FROM tasks "
@@ -244,6 +246,11 @@ def briefing(db, actor, a):
             last=one(db,"SELECT seq,text FROM events WHERE current=1 AND task IN (?,?) AND kind='progress' ORDER BY seq DESC LIMIT 1",focused,item["parent"])
             if last and last["seq"] not in offsets and last["seq"] not in included:
                 add(f"检查点 #{last['seq']} "+last["text"],160)
+            if restore and item["owner"]==actor:
+                visible=progress(db,focused)
+                if visible and (not last or visible["seq"]>last["seq"]) and visible["seq"] not in included:
+                    label="暂停前记录（待核实）" if visible["beforePause"] else "自动记录（待核实）"
+                    add(f"{label} #{visible['seq']} "+visible["text"],160)
             deps=s.get("dependencies",[])
             if s.get("integrating"):
                 deps=[x[0] for x in db.execute("SELECT id FROM tasks WHERE parent=? AND stage='accepted' ORDER BY created",(focused,))]

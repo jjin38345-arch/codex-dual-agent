@@ -272,6 +272,15 @@ def pump(server):
     tick = 0
     recovery = {}
     probes = {}
+    renewals = {}
+    def renew(rid,problems):
+        from .batches import maintain
+        try:
+            maintain(lib,rid)
+            problems.pop("files",None)
+        except Exception as exc:
+            problems["files"]="租约等待核对：" + type(exc).__name__
+
     def inspect_activity(rid,side):
         from .presence import probe
         try:
@@ -304,6 +313,8 @@ def pump(server):
                 server.done.set()
                 break
             active = lib.list()
+            if renewals:
+                renewals={k:v for k,v in renewals.items() if v.is_alive()}
             if probes:
                 ids={room["id"] for room in active}
                 probes={k:v for k,v in probes.items() if k in ids or v.is_alive()}
@@ -317,10 +328,15 @@ def pump(server):
                             problems.pop(side,None)
                         except Exception as ex:
                             problems[side] = "待读取：" + type(ex).__name__
-                    if tick%30==0:
-                        from .batches import maintain
+                    if tick%30==0 and rid not in renewals:
+                        from .batches import due as lease_due
                         try:
-                            maintain(lib,rid)
+                            with lib.connect(rid,False) as db:
+                                check=lease_due(db)
+                            if check:
+                                worker=threading.Thread(target=renew,args=(rid,problems),daemon=True)
+                                renewals[rid]=worker
+                                worker.start()
                         except (OSError,ValueError):
                             problems["files"]="租约等待核对"
                 target = "agy" if sidecar else "codex"

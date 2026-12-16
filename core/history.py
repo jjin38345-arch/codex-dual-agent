@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import threading
 from contextlib import closing
-from . import adapters
+from . import adapters, background
 from .base import (Problem, dumps, get, need, now, one, put, rows, scalar, scrub, timestamp)
 from .store import emit, current_seq
 
@@ -56,7 +56,7 @@ def ingest(db, side, record, *, full=True, via="log", partial=False, archive=Fal
         # Older exports of an already edited message must not supersede the newer revision.
         if via in ("App Server","rollout") and prior.get("via")=="rollout" and at<previous["at"]:
             return
-    emit(db, side, role, text, origin=origin, at=at,
+    return emit(db, side, role, text, origin=origin, at=at,
          detail={"full": full, "via": via, "partial": partial, "archive":archive})
 
 
@@ -92,7 +92,7 @@ def marker(f, offset):
     return hashlib.sha256(f.read(min(offset, 256))).hexdigest()
 
 
-def scan(db, side, path, profile, *, archive=False, activity=None):
+def scan(db, side, path, profile, *, archive=False, activity=None, samples=None):
     is_agy = side == "agy"
     full = not is_agy or path.name == "transcript_full.jsonl"
     old = one(db, "SELECT * FROM cursors WHERE path=?", str(path))
@@ -149,7 +149,7 @@ def scan(db, side, path, profile, *, archive=False, activity=None):
                     match=_MARKER.search(str(row.get("content","")))
                     if match:
                         accept(db,"agy",match[1])
-                ingest(db, side, adapters.agy_record(row, count), full=full and not partial, partial=partial,
+                seq=ingest(db, side, adapters.agy_record(row, count), full=full and not partial, partial=partial,
                        via=path.name,archive=history_only)
                 evidence(db, path, row)
             else:
@@ -166,7 +166,11 @@ def scan(db, side, path, profile, *, archive=False, activity=None):
                         at=timestamp(row["timestamp"])
                         if activity.get("at",0)<at:
                             activity.update(at=at,state="busy" if typ=="task_started" else "idle")
-                ingest(db,side,adapters.codex_record(row,count),via="rollout",archive=history_only)
+                seq=ingest(db,side,adapters.codex_record(row,count),via="rollout",archive=history_only)
+            if not history_only and samples is not None:
+                event=background.sample(side,row,seq)
+                if event:
+                    samples.append(event)
         db.execute("INSERT OR REPLACE INTO cursors VALUES(?,?,?,?,?,?)",
                    (str(path), pos, marker(f, pos), count, last, dumps(gaps)))
     return gaps
@@ -242,12 +246,14 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
             gaps = []
             verified=0
             activity={}
+            samples=[]
             for idx,p in enumerate(paths):
                 db.execute("SAVEPOINT volume")
                 try:
                     volume={}
                     events={}
-                    missing=scan(db,side,p,volume,archive=archive or upgrade,activity=events)
+                    tail=[]
+                    missing=scan(db,side,p,volume,archive=archive or upgrade,activity=events,samples=tail)
                 except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
                     db.execute("ROLLBACK TO volume")
                     db.execute("RELEASE volume")
@@ -256,6 +262,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                     gaps.append(f"分卷 {idx+1} 无法核验，已跳过")
                     continue
                 db.execute("RELEASE volume")
+                samples.extend(tail)
                 verified+=1
                 profile.update(volume)
                 if events.get("at",0)>activity.get("at",0):
@@ -263,6 +270,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                 if idx == 0 or side == "codex":
                     gaps.extend(missing)
             put(db,side+":volumes",{"found":len(paths),"verified":verified})
+            changed=background.record(db,side,samples,before) if samples else False
             if activity:
                 if activity["at"]>=get(db,"observed:"+side,{}).get("at",0):
                     put(db,"observed:"+side,activity)
@@ -294,7 +302,10 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
             put(db,side+":lastVisible",latest or 0)
             db.execute("UPDATE peers SET synced=?,last_sync=?,adapter=?,problem=?,gaps=? WHERE side=?",
                        (count, now(), adapter, problem, dumps(gaps), side))
-            return {"count": count, "added": current_seq(db)-before, "gaps": gaps, "adapter": adapter,
-                    "problem": problem}
+            result={"count":count,"added":current_seq(db)-before,"gaps":gaps,"adapter":adapter,"problem":problem}
+        if changed:
+            from .context import checkpoint
+            checkpoint(lib,rid)
+        return result
     finally:
         lock.release()

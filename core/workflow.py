@@ -232,6 +232,8 @@ def control(db, actor, a):
     if action == "pause" and meta["state"] == "paused":
         return meta
     if action == "pause":
+        from .background import pause
+        pause(db,meta["epoch"])
         meta["state"] = "paused"
         draft=get(db,"pendingEdit",{})
         if draft:

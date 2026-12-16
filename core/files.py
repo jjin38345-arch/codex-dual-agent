@@ -9,7 +9,7 @@ import shutil
 import time
 import unicodedata
 
-from .base import SIDES, PANEL, Problem, atomic, body, dumps, get, need, now, one, opposite, rows, scalar, token
+from .base import SIDES, PANEL, Problem, atomic, body, dumps, get, need, now, one, opposite, put, rows, scalar, token, fingerprint
 from .store import emit
 from .workflow import detail, require_rev
 
@@ -118,9 +118,48 @@ def check_handoff(meta,rel):
         need(rel in allowed,"请先在项目设置中列出允许交接的具体文件。")
 
 
+def lease_paths(db, actor, rel):
+    from .access import access
+    meta=get(db,"room")
+    dirs=roots(db)
+    p=checked(dirs[actor],rel,meta["readonly"])
+    other=opposite(actor)
+    dst=dirs[other] if access(db,other)=="edit" else ""
+    if (meta.get("handoff")=="local" or
+            (meta.get("creation") or meta.get("strictFiles")) and rel not in meta.get("deliverables",[])):
+        dst=""
+    mirror=checked(dst,rel,meta["readonly"]) if dst else None
+    locks(p)
+    if mirror and mirror!=p:
+        locks(mirror)
+    return p,mirror
+
+
+def file_stamp(path):
+    try:
+        st=path.stat()
+        return st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_nlink
+    except FileNotFoundError:
+        return None
+
+
+def verify_lease(entry,p,mirror):
+    """Return the identities checked so the worker can guard against a concurrent edit."""
+    checks=[(p,entry["hash"])]
+    if mirror and mirror!=p:
+        checks.append((mirror,entry["mirror"]))
+    stamps={}
+    for path,expected in checks:
+        stamp=file_stamp(path)
+        need(digest(path)==expected and file_stamp(path)==stamp,
+             "文件已变化，请核对版本后提交、交接或重新领取")
+        stamps[path]=stamp
+    return stamps
+
+
 def claim(db, folder, actor, a):
     need(actor in SIDES, "请通过已授权的客户端登记文件")
-    from .access import allow,access
+    from .access import allow
     allow(db,actor,write=True)
     tid = a.get("task")
     t = detail(db,tid)
@@ -135,24 +174,15 @@ def claim(db, folder, actor, a):
     rel, action = relative(a.get("path")), a.get("action","claim")
     meta = get(db,"room")
     dirs = roots(db)
-    p = checked(dirs[actor], rel, meta["readonly"])
-    other_root = dirs[opposite(actor)]
     if a.get("sync"):
         allow(db,opposite(actor),write=True)
-    if access(db,opposite(actor))!="edit":
-        other_root=""
-    if a.get("sync") and other_root and other_root!=dirs[actor]:
-        check_handoff(meta,rel)
-    if meta.get("handoff")=="local" or ((meta.get("creation") or meta.get("strictFiles")) and rel not in meta.get("deliverables",[])):
-        other_root = ""
-    mirror = checked(other_root, rel, meta["readonly"]) if other_root else None
+        if dirs[opposite(actor)] and dirs[opposite(actor)]!=dirs[actor]:
+            check_handoff(meta,rel)
+    p,mirror=lease_paths(db,actor,rel)
     entry = one(db, "SELECT * FROM files WHERE path=?", rel)
     active = entry and entry["state"] == "claimed" and entry["expires"] > now()
     owned = (entry and entry["owner"] == actor and entry["task"] == tid and
              entry["epoch"] == meta["epoch"] and entry["revision"] == t["rev"])
-    locks(p)
-    if mirror:
-        locks(mirror)
     if action=="reconcile":
         need(owned and entry["state"]=="claimed" and entry["base"]==a.get("base"),
              "移走核对需要原任务、当前授权和领取时的基线")
@@ -176,6 +206,8 @@ def claim(db, folder, actor, a):
         need(not active or owned, "已有其他任务持有此文件")
         if active and owned:
             need(not a.get("base") or entry["base"]==a["base"],"领取基线不一致")
+            verify_lease(entry,p,mirror)
+            need(entry["expires"]>now(),"租约已到期，请核对后重新领取")
             db.execute("UPDATE files SET expires=? WHERE path=?", (now()+LEASE,rel))
         else:
             need(action == "claim", "租约失效，请重新获取文件状态")
@@ -234,7 +266,11 @@ def draft_path(root,rid,side,rel):
     return p
 
 
-def guard_write(db, actor, filenames, cwd):
+def edit_key(actor,rel):
+    return "editor:"+actor+":"+fingerprint(rel)
+
+
+def guard_write(db, actor, filenames, cwd, call=""):
     """Gate declared editor paths. Shell tools cannot be fully mediated by native hooks."""
     meta = get(db,"room")
     from .access import allow
@@ -252,23 +288,38 @@ def guard_write(db, actor, filenames, cwd):
             rel = path.relative_to(base).as_posix()
         source = checked(base,rel,meta["readonly"])
         locks(source)
-        q = one(db,"SELECT f.*,t.stage,t.rev FROM files f JOIN tasks t ON t.id=f.task WHERE f.path=?",rel)
+        q = one(db,"SELECT f.*,t.stage,t.rev FROM files f JOIN tasks t ON t.id=f.task AND t.owner=f.owner WHERE f.path=?",rel)
         need(q and q["owner"]==actor and q["state"]=="claimed" and q["expires"]>now()
              and q["epoch"]==meta["epoch"] and q["stage"] in ("assigned","running")
              and q["revision"]==q["rev"], "请先用 room_claim 领取该文件或使用已授权的独立修订副本")
         if not is_draft:
             need(source.suffix.lower() not in OFFICE and meta.get("handoff")!="draft", "请先写入专用修订副本")
             need(digest(source) == q["hash"], "外部版本已改变，请核对修改后另存草稿")
+            put(db,edit_key(actor,rel),{"version":q["version"],"hash":q["hash"],"at":now(),"call":fingerprint(call)})
 
 
-def guard_after(db, actor, filenames, cwd):
-    base = roots(db).get(actor)
-    if not base:
+def guard_after(db, actor, filenames, cwd, call=""):
+    from .access import access
+    meta=get(db,"room")
+    base=roots(db).get(actor)
+    if not base or meta["state"]!="active" or access(db,actor)!="edit":
         return
     for name in filenames:
-        p = (Path(cwd or base) / name).absolute()
-        if p.is_relative_to(base) and not p.is_relative_to(Path(base)/".dual-drafts"):
-            rel = p.relative_to(base).as_posix()
-            p = checked(base,rel,get(db,"room")["readonly"])
-            db.execute("UPDATE files SET hash=? WHERE path=? AND owner=? AND state='claimed'",
-                       (digest(p),rel,actor))
+        p=(Path(cwd or base)/name).absolute()
+        if not p.is_relative_to(base) or p.is_relative_to(Path(base)/".dual-drafts"):
+            continue
+        rel=p.relative_to(base).as_posix()
+        key=edit_key(actor,rel)
+        prior=get(db,key,{})
+        if not prior or prior["call"]!=fingerprint(call):
+            continue
+        db.execute("DELETE FROM meta WHERE key=?",(key,))
+        if not 0<=now()-prior["at"]<LEASE:
+            continue
+        p=checked(base,rel,meta["readonly"])
+        locks(p)
+        db.execute("UPDATE files SET hash=? WHERE path=? AND owner=? AND state='claimed' "
+                   "AND epoch=? AND version=? AND hash=? AND expires>? AND EXISTS(SELECT 1 FROM tasks t "
+                   "WHERE t.id=files.task AND t.owner=files.owner AND t.rev=files.revision "
+                   "AND t.stage IN ('assigned','running'))",
+                   (digest(p),rel,actor,meta["epoch"],prior["version"],prior["hash"],now()))

@@ -348,6 +348,10 @@ def handover(db,t,actor,reason,target,*,automatic=False):
     versions=rows(db,"SELECT path,version,hash,base,state FROM files WHERE task=? ORDER BY updated DESC LIMIT 20",t["id"])
     prior=rows(db,"SELECT seq,kind,substr(text,1,600) text FROM events WHERE task=? AND "
                "kind IN ('progress','file','blocked','rework','assess','support') ORDER BY seq DESC LIMIT 6",t["id"])
+    from .background import progress
+    visible=progress(db,t["id"])
+    if visible:
+        prior.insert(0,{**visible,"kind":"自动记录（待核实）"})
     item={"from":t["owner"],"to":target,"automatic":automatic,"reason":reason,"at":now(),
           "progress":prior,"files":versions,"rev":t["rev"]}
     s.setdefault("transfers",[]).append(item)
