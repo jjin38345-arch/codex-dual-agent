@@ -10,7 +10,7 @@ import time
 from . import __version__
 from .base import Problem, dumps, need, now, token
 from .service import panel
-from .host import UI, etag, pulse
+from .host import UI, etag, pulse, PANEL_IDLE
 
 URI=f"ui://dual-agent/center-{__version__}.html"
 MIME="text/html;profile=mcp-app"
@@ -40,7 +40,8 @@ class AppView:
         exts=caps.get("extensions") or {}
         self.global_view=self.side=="agy" and "com.google.antigravity/ui" in exts
         self.enabled=self.global_view or "io.modelcontextprotocol/ui" in exts
-        self.grants.clear()
+        with self.lock:
+            self.grants.clear()
 
     def tools(self):
         if not self.enabled:
@@ -55,7 +56,7 @@ class AppView:
                 {"name":"room_ui","title":"协作中心交互","description":"Only for the native interactive view.",
                  "_meta":{"ui":{"visibility":["app"]}},
                  "inputSchema":{"type":"object","required":["key","action","args"],"properties":{
-                     "key":{"type":"string"},"action":{"type":"string"},"args":{"type":"object"}}}}]
+                     "key":{"type":"string"},"action":{"type":"string"},"args":{"type":"object"},"visible":{"type":"boolean"}}}}]
 
     def handle(self,lib,name,args):
         need(self.enabled,"当前宿主未协商 UI 能力")
@@ -63,10 +64,20 @@ class AppView:
             key=token(24)
             with self.lock:
                 self.grants={k:v for k,v in self.grants.items() if v>now()}
-                self.grants[key]=now()+12*3600
+                self.grants[key]=now()+PANEL_IDLE
             # MCP _meta is delivered only to the view, never text or model-visible structuredContent.
             return {"content":[{"type":"text","text":"协作中心已就绪。"}],"_meta":{"viewKey":key}}
-        need(name=="room_ui" and self.grants.get(args.get("key"),0)>now(),"视图已过期，请重新打开协作中心")
+        need(name=="room_ui","未知面板操作")
+        key=args.get("key")
+        with self.lock:
+            moment=now()
+            if not isinstance(key,str) or self.grants.get(key,0)<=moment:
+                if isinstance(key,str):
+                    self.grants.pop(key,None)
+                return {"isError":True,"content":[{"type":"text","text":"视图已过期，请重新连接协作中心。"}],
+                        "_meta":{"panelError":"expired"}}
+            if args.get("visible",True) is True:
+                self.grants[key]=moment+PANEL_IDLE
         a=args["args"]
         op=args["action"]
         need(isinstance(a,dict),"视图参数无效")

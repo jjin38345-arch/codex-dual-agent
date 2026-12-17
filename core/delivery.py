@@ -5,6 +5,7 @@ from .base import SIDES, get, need, now, one, put, rows, scalar, token
 from .store import emit
 from .presence import QUIET,activity
 from .adapters import send_native
+from . import relay
 
 OPEN = "('waiting','sending','queued','uncertain','received')"
 
@@ -92,6 +93,29 @@ def ready(db,side, *, sending=None,candidate=None):
                      "('sending','queued','uncertain','received') AND id!=? LIMIT 1",side,sending or "")
 
 
+def due_for_worker(db,side):
+    """Avoid spawning an OS thread for every idle room on every tick."""
+    meta=get(db,"room")
+    if meta["state"]!="active":
+        return False
+    if scalar(db,"SELECT 1 FROM outbox o WHERE target=? AND state IN "+OPEN+
+              " AND ((state='sending' AND updated<?) OR epoch!=? OR (task!='' AND NOT EXISTS"
+              " (SELECT 1 FROM tasks t WHERE t.id=o.task AND t.rev=o.rev))) LIMIT 1",side,now()-45,meta["epoch"]):
+        return True
+    first=one(db,"SELECT id,after,reason,detail,updated FROM outbox WHERE target=? AND state='waiting' "
+              "ORDER BY created,seq,id LIMIT 1",side)
+    if not first or first["after"]>now() or relay.held(db,side):
+        return False
+    if first["reason"]=="smoke" or ready(db,side,candidate=first["id"]):
+        return True
+    # Only refresh the human-readable pending reason on arrival or state change.
+    last=get(db,"probeResult:"+side,{})
+    return ("已登记" in first["detail"] or "本轮获取" in first["detail"] or
+            max(activity(db,side)[1],last.get("at",0))>first["updated"] or
+            (last.get("attempts",0)>=3 and "仍未确认" not in first["detail"] and
+             last.get("result") not in ("checking","mismatch") and activity(db,side)[0]=="unknown"))
+
+
 def take(lib, rid, side):
     with lib.connect(rid) as db:
         if get(db, "room")["state"] != "active":
@@ -102,9 +126,11 @@ def take(lib, rid, side):
                    "WHERE target=? AND state IN "+OPEN+" AND (epoch!=? OR (task!='' AND NOT EXISTS "
                    "(SELECT 1 FROM tasks WHERE tasks.id=outbox.task AND tasks.rev=outbox.rev)))",
                    (now(),side,get(db,"room")["epoch"]))
-        row = one(db, "SELECT * FROM outbox WHERE target=? AND state='waiting' AND after<=? "
-                  "ORDER BY created,id LIMIT 1", side, now())
-        if not row:
+        if relay.held(db,side):
+            return
+        row = one(db, "SELECT * FROM outbox WHERE target=? AND state='waiting' "
+                  "ORDER BY created,seq,id LIMIT 1", side)
+        if not row or row["after"]>now():
             return
         if not valid(db, row):
             db.execute("UPDATE outbox SET state='expired',updated=? WHERE id=?", (now(), row["id"]))
@@ -123,20 +149,38 @@ def take(lib, rid, side):
             db.execute("UPDATE outbox SET detail=? WHERE target=? AND state='waiting' AND detail!=?",(info,side,info))
             return
         row["session"] = scalar(db, "SELECT session FROM peers WHERE side=?", side)
+        if side=="agy":
+            row["route"]=relay.target(db)
         db.execute("UPDATE outbox SET state='sending',detail='正在请求宿主',updated=?,tries=tries+1 WHERE id=?",
                    (now(), row["id"]))
         return row
 
 
-def deliver(lib, rid, side, *, sidecar=False, send=send_native):
+def deliver(lib, rid, side, *, sidecar=False, send=send_native, alive=None):
     if side == "agy" and not sidecar:
+        return
+    if alive and not alive():
         return
     row = take(lib, rid, side)
     if not row:
         return
+    verified=side=="agy" and sidecar and send is send_native
+    if verified:
+        started=now()
+        status,project=relay.preflight(row["route"])
     with lib.connect(rid) as db:
         if not valid(db,row) or scalar(db,"SELECT state FROM outbox WHERE id=?",row["id"])!="sending":
             return
+        if alive and not alive():
+            db.execute("UPDATE outbox SET state='waiting',tries=max(0,tries-1),updated=?,"
+                       "detail='宿主已切换，等待新连接' WHERE id=?",(now(),row["id"]))
+            return
+        if verified:
+            if row["route"]!=relay.target(db):
+                return relay.defer(db,row,"mismatch")
+            relay.save(db,row["route"],status,started)
+            if status!="verified":
+                return relay.defer(db,row,status)
         if row["reason"]!="smoke" and not ready(db,side,sending=row["id"]):
             db.execute("UPDATE outbox SET state='waiting',tries=tries-1 WHERE id=?",(row["id"],))
             return
@@ -145,11 +189,13 @@ def deliver(lib, rid, side, *, sidecar=False, send=send_native):
                 put(db,"allowOnce:"+side,{})
             put(db,"nativeWake:"+side,{"id":row["id"],"epoch":row["epoch"]})
     try:
-        state, detail = send(side, row["session"], notice(row), sidecar=sidecar)
+        state, detail = send(side, row["session"], notice(row), sidecar=sidecar,
+                             **({"project":project} if verified else {}))
     except (TimeoutError,OSError):
         state,detail="uncertain","发送结果不明确，请核对原生聊天，未自动重试"
     with lib.connect(rid) as db:
-        if state=="waiting":
+        if state=="waiting" or (state=="uncertain" and side=="agy" and
+                scalar(db,"SELECT state FROM outbox WHERE id=?",row["id"])=="fetched"):
             arrived(db,side,row["id"])
         # A very fast hook may have acknowledged this before the CLI returned.
         changed = db.execute("UPDATE outbox SET state=?,detail=?,updated=?,after=? "

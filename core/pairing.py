@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
-from . import __version__, adapters, native, links
+from . import __version__, adapters, native, links, relay as route_check
 from .base import (Problem, SIDES, database, dumps, fingerprint, get, home, identity,
                    need, now, one, put, rows, scalar, token)
 from .delivery import OPEN, outstanding
@@ -68,10 +68,16 @@ def status(lib,side,session,args):
              "配对记录不一致，请在协作中心检测配对。")
         state=meta["state"]
         current={s:get(db,"context:"+s,{}).get("epoch")==meta["epoch"] for s in SIDES}
+        pending={s:len(queue(db,s,meta["epoch"])) for s in SIDES}
+        unconfirmed=any(scalar(db,"SELECT 1 FROM outbox WHERE target=? AND epoch=? "
+                "AND state='uncertain' LIMIT 1",s,meta["epoch"]) or route_check.held(db,s) for s in SIDES)
     linked=links.view(lib,index,meta)
     return {**version,"state":state,"paired":True,"active":state=="active",
             "epoch":meta["epoch"],"pluginsOnline":linked["both"],"contextCurrent":current,
+            "pending":pending,"deliveryUnconfirmed":unconfirmed,
             "hint":"配对已保留，仅用户可在面板恢复。" if state=="paused" else
+                   "配对有效，但有投递待核对。请在目标原聊天读取待办，无需重新配对。" if unconfirmed else
+                   "已配对，仍有待办。上下文版本一致不代表已读完所有消息。" if any(pending.values()) else
                    "已配对，插件通道已确认。" if linked["both"] else "已配对，插件通道待确认。"}
 
 
@@ -153,7 +159,7 @@ def transport(lib):
 
 
 def queue(db,side,epoch):
-    return rows(db,"SELECT id,seq,state,tries,reason,task,rev,created,after FROM outbox o WHERE target=? "
+    return rows(db,"SELECT id,seq,state,tries,reason,task,rev,created,after,detail FROM outbox o WHERE target=? "
                 "AND epoch=? AND state IN "+OPEN+" AND (task='' OR EXISTS "
                 "(SELECT 1 FROM tasks t WHERE t.id=o.task AND t.rev=o.rev)) ORDER BY created,id",side,epoch)
 
@@ -169,7 +175,15 @@ def channel(db,side,epoch):
     attempts=probe.get("attempts",0) if items and probe.get("epoch")==epoch and probe.get("seq")==items[0]["seq"] else 0
     prior=scalar(db,"SELECT count(*) FROM outbox WHERE target=? AND state='expired' AND tries>0 AND "
                  "updated>? AND epoch<?",side,now()-86400,epoch)
+    blocked=route_check.held(db,side)
+    unresolved=next((row for row in items if row["state"]=="uncertain"),None)
+    diagnostic=route_check.health(db) if side=="agy" else {}
+    problem=blocked or unresolved
     return {"activity":state,"since":since,"contextCurrent":context.get("epoch")==epoch,
+            "route":diagnostic,"hold":bool(blocked),"receipts":states["received"],
+            "refreshNeeded":bool(context.get("epoch") and context["epoch"]!=epoch and items),
+            "pendingNotice":problem["id"] if problem and problem["reason"]!="smoke" else "",
+            "issue":problem["detail"] if problem else "",
             "checks":attempts,"needsIdle":bool(states["waiting"] and state=="unknown" and attempts>=3
                     and probe.get("result")!="checking"),
             "contextAt":context.get("at",0),"waiting":states["waiting"],
@@ -220,7 +234,7 @@ def _manual(db,side,epoch,relay):
     if probe.get("epoch")==epoch and (probe.get("result")=="mismatch" or
             (probe.get("result")=="checking" and probe.get("next",0)>now())):
         return None
-    if (not items or activity(db,side)[0]!="unknown" or outstanding(db,side) or
+    if (not items or activity(db,side)[0]!="unknown" or outstanding(db,side) or route_check.held(db,side) or
             any(i["state"]!="waiting" or i["tries"] or i["reason"]=="smoke" for i in items)
             or get(db,"solo:"+side,False) or (side=="agy" and not relay["ready"])
             or now()-items[-1]["created"]<5 or items[0]["after"]>now()):
@@ -357,6 +371,8 @@ def manage(lib,name,args):
             need(before["canRepair"] and before["proof"]==args["proof"],"请重新核对当前配对。")
             if name=="pairRepair":
                 repaired=_repair(lib,args)
+                if before["relay"]["ready"]:
+                    route_check.request(lib,rid,args["epoch"])
             else:
                 _allow_once(lib,args)
                 repaired=None

@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "ui"
 ASSETS = {"/":"index.html","/panel.js":"panel.js","/style.css":"style.css","/mark.svg":"mark.svg"}
 OFFLINE = os.environ.get("CDA_OFFLINE")=="1"
+PANEL_IDLE=12*3600
 
 
 def host_file(lib):
@@ -114,6 +115,7 @@ def etag(lib,rid):
         data = [current_seq(db),get(db,"room")["epoch"],get(db,"display",{}),draft.get("state"),draft.get("key"),
                 rows(db,"SELECT side,read_seq,hook_seen,last_sync FROM peers"),
                 scalar(db,"SELECT max(updated) FROM outbox"),bool(pulse(lib)),get(db,"repairGeneration"),
+                get(db,"relayCheck",{}).get("state"),get(db,"relayHealth",{}).get("at"),
                 [get(db,"repair:"+s,{}).get("state") for s in SIDES]]
     return hashlib.sha256(dumps(data).encode()).hexdigest()[:16]
 
@@ -151,8 +153,20 @@ class LocalServer(http.server.ThreadingHTTPServer):
         with self.lock:
             need(isinstance(ticket,str) and self.tickets.pop(ticket,0)>now(),"入口已过期，请重新打开面板")
             key = token(28)
-            self.sessions[key] = now() + 12*3600
+            self.sessions[key] = now() + PANEL_IDLE
             return {"session":key}
+
+    def validate_panel(self,key,*,visible):
+        # Sliding idle expiry only while authenticated. Replayed tickets and
+        # expired or previous-process keys can never recreate a local session.
+        with self.lock:
+            t=now()
+            if not key or self.sessions.get(key,0)<=t:
+                self.sessions.pop(key,None)
+                return False
+            if visible:
+                self.sessions[key]=t+PANEL_IDLE
+            return True
 
     def issue(self):
         with self.lock:
@@ -236,9 +250,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 supplied = self.headers.get("X-Sidecar-Token","")
                 ok = bool(s.sdk) and secrets.compare_digest(supplied.encode(),s.sdk.encode())
             else:
-                ok = s.sessions.get(auth,0)>now()
+                ok = s.validate_panel(auth,visible=path.startswith("/api/") and self.headers.get("X-Panel-Visible")!="0")
             if not ok:
-                return self.reply({"error":"未连接，请从插件或启动器重新打开面板。"},401)
+                return self.reply({"code":"panel_expired","error":"面板连接已过期，请重新连接。原配对和任务不受影响。"},401)
             s.seen = now()
             need(path.startswith("/api/"),"请求路径无效")
             action = path[5:]
@@ -273,6 +287,25 @@ def pump(server):
     recovery = {}
     probes = {}
     renewals = {}
+    diagnosticians = {}
+    dispatchers = {}
+
+    def send_queued(rid,problems):
+        try:
+            if not server.done.is_set():
+                deliver(lib,rid,"agy",sidecar=True,alive=server.alive)
+                problems.pop("relay",None)
+        except Exception as ex:
+            problems["relay"]="待投递：" + type(ex).__name__
+
+    def diagnose(rid,problems):
+        from .relay import diagnose as verify
+        try:
+            verify(lib,rid)
+            problems.pop("route",None)
+        except Exception:
+            problems["route"]="消息接口暂时无法核对。"
+
     def renew(rid,problems):
         from .batches import maintain
         try:
@@ -295,7 +328,7 @@ def pump(server):
         except (OSError,ValueError):
             return
 
-    while not server.done.is_set():
+    while not server.done.is_set() and (not sidecar or server.alive()):
         try:
             if not OFFLINE and not sidecar and tick%300==0:
                 from .updates import check_if_due
@@ -313,6 +346,10 @@ def pump(server):
                 server.done.set()
                 break
             active = lib.list()
+            if dispatchers:
+                dispatchers={k:v for k,v in dispatchers.items() if v.is_alive()}
+            if diagnosticians:
+                diagnosticians={k:v for k,v in diagnosticians.items() if v.is_alive()}
             if renewals:
                 renewals={k:v for k,v in renewals.items() if v.is_alive()}
             if probes:
@@ -342,12 +379,32 @@ def pump(server):
                 target = "agy" if sidecar else "codex"
                 if not OFFLINE and (not sidecar or os.environ.get("ANTIGRAVITY_LS_ADDRESS")):
                     try:
+                        if sidecar and rid not in diagnosticians:
+                            from .relay import requested
+                            with lib.connect(rid,False) as db:
+                                diagnostic=requested(db)
+                            if diagnostic:
+                                work=threading.Thread(target=diagnose,args=(rid,problems),daemon=True)
+                                diagnosticians[rid]=work
+                                work.start()
                         from .presence import due as probe_due
                         if (rid not in probes or not probes[rid].is_alive()) and probe_due(lib,rid,target):
                             problems.pop("probe",None)
                             probes[rid]=threading.Thread(target=inspect_activity,args=(rid,target),daemon=True)
                             probes[rid].start()
-                        deliver(lib,rid,target,sidecar=sidecar)
+                        if sidecar:
+                            # Neither a slow metadata lookup nor a blocked native
+                            # send should suspend the heartbeat or another room.
+                            if rid not in dispatchers:
+                                from .delivery import due_for_worker
+                                with lib.connect(rid,False) as db:
+                                    pending=due_for_worker(db,"agy")
+                                if pending:
+                                    work=threading.Thread(target=send_queued,args=(rid,problems),daemon=True)
+                                    dispatchers[rid]=work
+                                    work.start()
+                            continue
+                        deliver(lib,rid,target)
                         if not sidecar and tick%5==0 and (rid not in recovery or not recovery[rid].is_alive()):
                             with lib.connect(rid,False) as db:
                                 due=scalar(db,"SELECT 1 FROM outbox o JOIN meta m ON m.key='resume:'||o.id "
@@ -380,12 +437,16 @@ def owner(path):
 
 
 def serve(lib,sidecar=False):
+    from .lifecycle import lifetime
     info = host_file(lib)
     guard = owner(info.with_suffix(".lock")) if not sidecar else contextlib.nullcontext()
     port = int(os.environ.get("ANTIGRAVITY_SIDECAR_WEB_PORT","0")) if sidecar else 0
     if sidecar:
         need(0<port<=65535 and os.getenv("ANTIGRAVITY_SIDECAR_UI_TOKEN"), "请由 Antigravity 加载 Sidecar")
-    with guard, LocalServer(lib,port,sidecar=sidecar) as server:
+    with guard, lifetime(sidecar,ROOT) as alive, LocalServer(lib,port,sidecar=sidecar) as server:
+        server.alive=alive
+        if not alive():
+            return
         if not sidecar:
             atomic(info,dumps({"port":server.server_port,"secret":server.secret,"pid":os.getpid(),
                                "version":__version__}))
@@ -400,7 +461,7 @@ def serve(lib,sidecar=False):
             threading.Thread(target=creation_loop,args=(server,),daemon=True).start()
         server.timeout=.6
         try:
-            while not server.done.is_set():
+            while not server.done.is_set() and alive():
                 server.handle_request()
         finally:
             server.done.set()

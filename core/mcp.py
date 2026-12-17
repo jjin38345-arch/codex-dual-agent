@@ -17,7 +17,7 @@ TASK = MUT + " action task rev text"
 NAMES = {
 "room_pair":("查配对、开面板或生成配对码。paired=null 表示身份待核实。",
              "action session "+DEFAULTS,"panel code status"),
-"room_context":("按需取增量，勿轮询。通知传 notice，handled 即停。按 next 执行，page 续读。",
+"room_context":("按需取增量，勿轮询。版本变化用 recover=true。通知传 notice，handled 即停。按 next 执行，page 续读。",
                 "room ref epoch notice task recover page",""),
 "room_search":("检索可见历史，按 seq、offset 读原文。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),

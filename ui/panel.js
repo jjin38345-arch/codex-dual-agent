@@ -27,20 +27,114 @@ const select=(label,key,o)=>'<label>'+esc(label)+'<select name="'+key+'">'+optio
 const check=(label,key,required=false)=>'<label><input type="checkbox" name="'+key+'" '+(required?'required':'')+'>'+esc(label)+'</label>';
 const empty = s=>'<div class="empty">'+esc(s)+'</div>';
 let lib,room,rid='',tab='chat',token='',waiting=0,modalAction,toastTimer,busy=false,historyRows=[],historyIndex=0;
-const drafts=new Map();
+const drafts=new Map(),unsure=new Map();
 const loc=new URL(location.href);
 const sidecarToken=loc.searchParams.get('token');
-const endpoint = async (path,params={})=>{
-  if(window.dualEmbed)return window.dualEmbed(path.slice(5),params);
-  const headers={'Content-Type':'application/json'};
-  if(token) headers.Authorization='Bearer '+token;
-  if(sidecarToken) headers['X-Sidecar-Token']=sidecarToken;
+let reconnecting=null,retryTimer,retryCount=0,offline=false,expiredPanel=false,sessionGeneration=0;
+const readonlyCalls=new Set(['list','watch','snapshot','pairLink','pairCheck','room_search','storage','updates','updateStatus','editGet','doctor']);
+function recoveryMessage(){
+  if(!expiredPanel)return '面板连接中断，正在重连。未发送的草稿保留在当前窗口。';
+  if(window.dualEmbed)return '面板授权已过期，正在向宿主重新申请。无需解绑。';
+  if(window.sidecar||sidecarToken)return '侧栏连接已过期。请点「重新连接」向宿主刷新授权，或重新打开协作中心。';
+  return '本机面板授权已过期，请从插件或启动器重新打开。原配对不受影响。';
+}
+function showOffline(err){
+  if(!err?.connection)return;
+  offline=true;
+  expiredPanel=expiredPanel||!!err.expired;
+  const banner=$('panelRecovery');
+  if($('dialog').open)$('dialog').appendChild(banner);
+  else if(banner.parentElement!==document.body)document.body.appendChild(banner);
+  $('recoveryText').textContent=recoveryMessage();banner.hidden=false;
+  if(!document.hidden&&!retryTimer&&!reconnecting&&retryCount<6){
+    retryTimer=setTimeout(()=>{retryTimer=null;reconnect(false)},Math.min(30000,1500*2**retryCount++));
+  }
+}
+function recovered(){
+  if(!offline)return;
+  offline=false;expiredPanel=false;retryCount=0;sessionGeneration++;
+  clearTimeout(retryTimer);retryTimer=null;
+  $('panelRecovery').hidden=true;
+}
+function failedRequest(expired=false){
+  return Object.assign(new Error(expired?'面板授权已过期。':'连接中断，请核对操作结果。'),{connection:true,expired});
+}
+async function transport(path,params,manual){
+  const action=path.slice(5);
+  if(window.dualEmbed)return window.dualEmbed(action,params,manual);
+  const headers={'Content-Type':'application/json','X-Panel-Visible':document.hidden?'0':'1'};
+  if(token)headers.Authorization='Bearer '+token;
+  if(sidecarToken&&!window.sidecar?.fetch)headers['X-Sidecar-Token']=sidecarToken;
   const call=window.sidecar?.fetch?.bind(window.sidecar)||window.fetch.bind(window);
-  const result=await call(path,{method:'POST',headers,body:JSON.stringify(params)});
-  const data=await result.json();
-  if(!result.ok) throw new Error(data.error||'无法连接本机服务');
-  return data;
+  const controller=new AbortController();
+  const ms=['storageApply','backupConfigure','backupClean'].includes(action)?1800000:
+      ['watch','list','pairLink','snapshot'].includes(action)?30000:120000;
+  const timer=setTimeout(()=>controller.abort(),ms);
+  try{
+    let result;
+    try{result=await call(path,{method:'POST',headers,body:JSON.stringify(params),signal:controller.signal})}
+    catch{throw failedRequest()}
+    if(result.status===401||result.status===403||result.status===410)throw failedRequest(true);
+    if([502,503,504].includes(result.status))throw failedRequest();
+    let data;
+    try{data=await result.json()}catch{throw failedRequest()}
+    if(!result.ok){
+      if(data.code==='panel_expired'||path==='/exchange')throw failedRequest(true);
+      throw new Error(data.error||'无法获取面板数据');
+    }
+    return data;
+  }finally{clearTimeout(timer)}
+}
+const endpoint=async(path,params={},manual=false)=>{
+  const start=sessionGeneration;
+  try{
+    const data=await transport(path,params,manual);
+    if(offline&&start===sessionGeneration&&path==='/api/list')recovered();
+    return data;
+  }catch(err){
+    if(start===sessionGeneration)showOffline(err);
+    if(err.connection&&!readonlyCalls.has(path.slice(5))&&path!=='/exchange')
+      throw new Error('响应中断，未自动重试。请先核对结果，再决定是否提交。');
+    throw err;
+  }
 };
+async function reconnect(manual){
+  if(reconnecting||document.hidden)return;
+  if(manual){clearTimeout(retryTimer);retryTimer=null;retryCount=0}
+  const reauth=expiredPanel&&manual;
+  const attempt=async()=>{
+    if(reauth&&window.sidecar?.auth?.requestCredentialRefresh)
+      window.sidecar.auth.requestCredentialRefresh();
+    await endpoint('/api/list',{},manual);
+    if(!lib||!room)return list();
+    const id=rid;
+    await loadSpaces();
+    if(id!==rid)return;
+    if(!available(id))return choose(defaultRoom());
+    await refresh(false);
+    if($('dialog').open&&$('dialog').classList.contains('connection-check'))refreshLink();
+    if(manual)inform('已重新连接，未自动重新提交操作。');
+  };
+  reconnecting=attempt();
+  try{await reconnecting}
+  catch(err){if(manual&&!err.connection)inform(err.message)}
+  finally{
+    reconnecting=null;
+    if(offline)showOffline(failedRequest(expiredPanel));
+  }
+}
+function resumePanel(){
+  if(document.hidden||busy)return;
+  if(offline||!lib){retryCount=0;reconnect(false)}
+  else refreshLink();
+}
+window.addEventListener('online',resumePanel);
+window.addEventListener('pageshow',event=>{if(event.persisted)resumePanel()});
+document.addEventListener('visibilitychange',resumePanel);
+$('reconnectPanel').onclick=()=>reconnect(true);
+$('dialog').addEventListener('close',()=>{
+  if(!$('dialog').open&&$('panelRecovery').parentElement!==document.body)document.body.appendChild($('panelRecovery'));
+});
 const api=(action,params={})=>endpoint('/api/'+action,{room:rid,epoch:room?.epoch,...params});
 const requestId=()=>crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 const inform=message=>{
@@ -121,8 +215,8 @@ $('dialogform').onsubmit=async e=>{
 };
 async function mutate(name,params){
   const target=rid;
-  const data=await api(name,{...params,requestId:requestId()});
-  if(rid===target)await refresh();
+  const data=await api(name,{...params,requestId:params.requestId||requestId()});
+  if(rid===target)await refresh().catch(()=>inform('已提交，刷新暂时中断。请勿重复提交。'));
   return data;
 }
 async function list(use){
@@ -161,7 +255,7 @@ function signalPills(link,relay,full=false){
 function drawConnection(){
   const c=room.connection,active=room.state==='active',b=c?.bound;
   const channels=Object.values(c?.channels||{});
-  const alert=!b||channels.some(v=>v.uncertain||v.needsIdle||v.probe==='mismatch')||!room.relay?.agentapi;
+  const alert=!b||channels.some(v=>v.hold||v.uncertain||v.needsIdle||v.refreshNeeded||v.probe==='mismatch'||(v.route?.status&&v.route.status!=='verified'))||!room.relay?.agentapi;
   $('pairStatus').hidden=!['active','paused'].includes(room.state);
   $('pairStatus').classList.toggle('attn',active&&alert);
   const other={paused:'配对已暂停',unbound:'已取消配对',archived:'已归档'};
@@ -219,7 +313,7 @@ async function watch(n){
     }catch(e){
       if(waiting!==n)return;
       try{await loadSpaces();if(waiting===n&&!available(rid))return choose(defaultRoom())}catch{}
-      $('notice').textContent='正在重连本机协作服务…';$('notice').hidden=false;
+      if(e.connection)showOffline(e);
       await new Promise(done=>setTimeout(done,4000));
       if(waiting===n)try{await refresh()}catch{}
     }
@@ -468,9 +562,9 @@ function endpointBadge(side){
   const c=room.connection?.channels?.[side],active=room.state==='active';
   const online=room.connection?.link?.[side]&&(side==='codex'||room.relay?.agentapi);
   const state=!active?(room.state==='paused'?'已暂停':'未启用'):
-    c?.uncertain||c?.inFlight||c?.outstanding?'等待回执':c?.needsIdle?'核对待办':
+    c?.hold?'尚未发送':c?.uncertain?'投递待核实':c?.receipts?'已送达，待获取':c?.inFlight||c?.outstanding?'等待回执':c?.needsIdle?'核对待办':
     c?.waiting&&c?.activity==='busy'?'本轮合并':c?.waiting?'待投递':online?'插件在线':'待连接';
-  return '<span class="dot '+(!active?'idle':online&&!c?.uncertain&&!c?.needsIdle?'':'alert')+'"></span>'+state;
+  return '<span class="dot '+(!active?'idle':online&&!c?.hold&&!c?.uncertain&&!c?.needsIdle?'':'alert')+'"></span>'+state;
 }
 function updateEndpointBadges(){
   if(!room)return;
@@ -484,7 +578,10 @@ function pairingHeadline(d){
   const channels=Object.values(d.channels);
   if(['disabled','review','missing','partial'].includes(d.codex.hooks.state))
     return ['warn','已配对 · 请核对钩子','请在 Codex 的「设置 → 钩子 → 双向协作」核对当前版本。'];
-  if(channels.some(c=>c.uncertain))return ['warn','已配对 · 回执待核对','已有待办结果不明。请查看原聊天，插件不会自动重发。'];
+  if(channels.some(c=>c.uncertain))return ['warn','已配对 · 未确认送达','请先查看目标聊天。原聊天可直接读取待办，无需暂停或重新配对。'];
+  if(channels.some(c=>c.hold))return ['warn','已配对 · 提醒尚未发送','待办已保留。请核对下面的原因，处理后再投递。'];
+  if(channels.some(c=>c.route?.status&&c.route.status!=='verified'))return ['warn','已配对 · 需检查消息接口','当前连接无法核实目标聊天，请查看投递详情。'];
+  if(channels.some(c=>c.refreshNeeded))return ['muted','已配对 · 等待读取新版本','原聊天下次使用协作工具时会提示刷新，无需重复暂停。'];
   if(channels.some(c=>c.needsIdle))return ['warn','已配对 · 待确认空闲','宿主未返回忙闲状态。确认原聊天空闲后，可投递已有待办一次。'];
   if(!d.relay.ready||!d.link?.both)
     return ['muted','已配对','正在等待插件通道确认，无需发送测试消息。'];
@@ -497,8 +594,8 @@ function pairSide(d,side){
   const line=(title,value,bad=false)=>'<div class="check-line"><span>'+esc(title)+'</span><b'+(bad?' class="check-attn"':'')+'>'+esc(value)+'</b></div>';
   const hooks={trusted:'已信任',disabled:'有开关关闭',review:'待审阅',partial:'未全部加载',missing:'未加载',unknown:'未能读取'};
   const active=d.state==='active';
-  const label=c.contextCurrent?'已获取':c.waiting||c.inFlight?'尚未获取':'按需获取';
-  const delayed=c.uncertain?'投递结果待核实':c.inFlight||c.outstanding?'等待原生回执':c.waiting?
+  const label=c.refreshNeeded?'等待刷新':c.contextCurrent?(c.inFlight||c.waiting?'仍有新待办':'当前版本已获取'):c.waiting||c.inFlight?'尚未获取':'按需获取';
+  const delayed=c.hold?'尚未发送':c.uncertain?'投递结果待核实':c.receipts?'已送达，待模型获取':c.inFlight||c.outstanding?'等待原生回执':c.waiting?
      (c.activity==='busy'?'本轮静默合并':c.activity==='unknown'?'未发送，待核实':'等待合并投递'):'无待办';
   if(side==='codex'){
     if(hook.state==='review'||hook.state==='disabled')notes.push('在 Codex 桌面端「设置 → 钩子 → 双向协作」审阅或启用。仅终端版使用 /hooks。');
@@ -511,7 +608,10 @@ function pairSide(d,side){
   }
   if(!log.verified||log.verified<log.found||c.syncWarning)notes.push('部分记录暂不可读，请在原客户端打开这个聊天后重新检测。');
   if(c.prior)notes.push('曾提交的旧提醒已失效。若原生队列仍显示，可忽略。');
-  if(active&&c.uncertain)notes.push('请核对原聊天的回执。结果不明时不会自动重发。');
+  if(active&&(c.uncertain||c.hold)&&c.issue)notes.push(c.issue);
+  if(active&&c.uncertain)notes.push('若原聊天已处理，请勿重投。也可在原聊天直接要求读取当前共享待办。');
+  if(active&&c.refreshNeeded)notes.push('长回合还在使用旧版上下文。请在原聊天读取当前待办和检查点，旧授权不能写入。');
+  if(active&&c.route?.status&&c.route.status!=='verified'&&!c.hold)notes.push(c.route.detail);
   if(active&&c.waiting&&c.activity==='unknown')notes.push(c.needsIdle?
     '已静默查询 3 次。确认空闲后可投递一次，无需向聊天发送问候。':'正在静默核对忙闲状态。');
   if(active&&!d.link?.[side])notes.push('尚未收到该端插件的心跳。请确认客户端已加载新版插件。');
@@ -519,13 +619,16 @@ function pairSide(d,side){
     (active?connectionLabel[c.activity]:'已暂停')+'</span></header>'+
     (side==='codex'?line('钩子',hooks[hook.state]+(hook.count?' · '+hook.enabled+'/'+hook.count:''),hook.state!=='trusted'):
     line('消息通道',d.relay.ready?'已连接':d.relay.online?'待就绪':'未连接',!d.relay.ready))+
+    (active&&side==='agy'&&c.route?.status?line('目标聊天',c.route.status==='verified'?'已核对 · '+dt(c.route.at):'未核实',c.route.status!=='verified'):'')+
     line('日志核验',(log.verified||0)+' / '+(log.found||0)+' 份',!log.verified||log.verified<log.found)+
     line('最近钩子',dt(c.hook))+
     line('模型上下文',active?label:'暂停获取',active&&!c.contextCurrent&&!!(c.waiting||c.inFlight))+
     (c.contextAt&&c.contextCurrent?line('最近获取',dt(c.contextAt)):'')+
     line('投递',delayed+(c.waiting?' · '+c.waiting+' 条待发':''),!!c.uncertain||!!c.waiting&&c.activity==='unknown')+
     notes.map(x=>'<p class="check-note">'+esc(x)+'</p>').join('')+
-    (c.manual?btn('confirmOnce','核对待办 #'+c.manual.seq,side,'link'):'')+'</section>';
+    (c.manual?btn('confirmOnce','核对待办 #'+c.manual.seq,side,'link'):'')+
+    (d.canRepair&&d.room===rid&&c.pendingNotice&&c.activity==='idle'&&(!c.route?.status||c.route.status==='verified')?
+      btn('redeliver',c.hold?'核对并投递':'核对后重新投递',c.pendingNotice,'quiet'):'')+'</section>';
 }
 function pairReportBody(d,expanded){
   const [tone,title,why]=pairingHeadline(d);
@@ -547,7 +650,7 @@ function pairReportBody(d,expanded){
     '<div class="check-grid">'+pairSide(d,'codex')+pairSide(d,'agy')+'</div>'+
     '<p class="hint">插件在线表示两端核对了同一配对。模型获取上下文后，才会更新获取时间。</p></details>':'';
   return headline+result+details+
-    (d.canRepair?'<p class="hint check-footnote">修复只核对连接和本地同步，保留任务与已读位置。</p>':'')+
+    (d.canRepair?'<p class="hint check-footnote">修复会核对目标聊天、连接和本地同步。不会重发消息或改变已读位置。</p>':'')+
     '<div class="check-actions">'+btn('pairCheck','重新检测',d.room)+(d.canRepair?btn('pairRepair','一键修复',d.room,'primary'):'')+btn('close','关闭')+'</div>';
 }
 function showPairReport(d){
@@ -571,7 +674,7 @@ async function refreshLink(){
       room.connection=data;
       room.relay={...room.relay,agentapi:data.relay.ready};
       drawConnection();
-      if(tab==='overview')updateEndpointBadges();
+      if(tab==='overview'||tab==='chat')updateEndpointBadges();
     }
     if(!activeReport||!$('dialog').open||!$('dialog').classList.contains('connection-check')||pairReport?.room!==target)return;
     if(pairReport.epoch!==data.epoch||data.state!==pairReport.state||data.bound!==pairReport.bound||pairReport.edit!==data.edit){
@@ -614,7 +717,7 @@ async function refreshLink(){
   }finally{linkQuery=false}
 }
 setInterval(refreshLink,6000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLink()});
+
 async function checkPair(id,op='pairCheck',extra={}){
   if(!id)return;
   const n=++pairRun,d=pairReport;
@@ -660,7 +763,7 @@ function syncInfo(){
     '<p class="minor">“已取至”表示上下文提取时的同步位置，长历史可在历史页检索。绿色圆点表示近三分钟内收到钩子。</p>'+
     (room.state==='active'?btn('resync','重新核对历史'):'')+
     '<h3>最近投递</h3>'+room.outbox.map(r=>'<div class="card">'+tag(r.displayState||r.state)+(r.taskState?' '+tag(r.taskState):'')+' '+names[r.target]+' · #'+r.seq+'<p>'+esc(r.detail)+'</p><p class="minor">'+dt(r.updated)+'</p>'+
-      (room.state==='active'&&r.reason!=='smoke'&&(['uncertain','queued'].includes(r.state)||(r.state==='waiting'&&r.detail?.includes('等待前一条原生提醒回执')))?btn('redeliver','核对后重新投递',r.id):'')+'</div>').join(''));
+      (room.state==='active'&&r.reason!=='smoke'&&(['uncertain','queued'].includes(r.state)||(r.state==='waiting'&&(r.detail?.includes('等待前一条原生提醒回执')||room.connection?.channels?.[r.target]?.pendingNotice===r.id)))?btn('redeliver','核对后重新投递',r.id):'')+'</div>').join(''));
 }
 async function showText(seq,offset=0){
   const data=await api('room_search',{seq:Number(seq),versions:true,length:12000,offset});
@@ -971,9 +1074,15 @@ $('message').onsubmit=async e=>{
   busy=true;$('send').disabled=true;
   try{
     const target=rid;
-    const result=await mutate('room_send',{text:$('text').value,to:$('target').value});
+    const text=$('text').value,to=$('target').value;
+    const prior=unsure.get(target);
+    const same=prior&&prior.epoch===room.epoch&&prior.to===to&&prior.text===text;
+    const id=same?prior.id:requestId();
+    unsure.set(target,{id,epoch:room.epoch,to,text});
+    const result=await mutate('room_send',{text,to,requestId:id});
+    unsure.delete(target);
     if(rid!==target)return;
-    $('text').value='';
+    if($('text').value===text){$('text').value='';drafts.delete(target)}
     if(result.pairReport){
       pairRun++;
       showPairReport(result.pairReport);
@@ -1965,4 +2074,4 @@ function autoView(){
       '<p>在配对的聊天中说“你们一起完成，自主分工”，或在这里发起协作。</p><p>步骤、依赖和复核结果会出现在这里。</p></section>');
 }
 
-boot().catch(err=>{inform(err.message);$('subtitle').textContent='连接未就绪 · 从插件或本机入口打开面板'});
+boot().catch(err=>{if(err.connection)showOffline(err);else inform(err.message);$('subtitle').textContent='连接未就绪 · 请重新连接协作中心'});

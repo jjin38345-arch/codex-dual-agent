@@ -311,7 +311,10 @@ def resume(db,actor,a):
         for side in active_owner(db,t):
             if side!=actor and not scalar(db,"SELECT 1 FROM outbox WHERE task=? AND rev=? AND target=? AND "
                     "state!='expired'",t["id"],t["rev"],side):
-                wake(db,t,actor,"restore","恢复现有任务，请先获取检查点。",[side])
+                if t["stage"]=="review" and spec(t).get("evidence"):
+                    wake(db,t,actor,"evidence","继续原任务复核，请先独立核对原始要求及证据。\n"+spec(t)["evidence"],[side])
+                else:
+                    wake(db,t,actor,"restore","恢复现有任务，请先获取检查点。",[side])
     return root
 
 

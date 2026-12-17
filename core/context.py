@@ -199,6 +199,11 @@ def briefing(db, actor, a):
         else:
             offsets.pop(seq)
         if n:
+            if actor=="agy" and n["state"]=="uncertain":
+                # The original agent has actually consumed this request. A late
+                # native copy is a no-op. Never clear a queued Codex wake here.
+                from .delivery import arrived
+                arrived(db,actor,n["id"])
             db.execute("UPDATE outbox SET state='fetched',updated=?,detail=? WHERE id=?",
                        (now(),"已获取摘要，可继续读取" if seq in offsets else "目标已提取上下文",n["id"]))
             if n["reason"] in ("question","request","review"):

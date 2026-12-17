@@ -7,7 +7,7 @@ import uuid
 
 from .adapters import model_profile
 from . import background
-from .base import Problem, data_root, dumps, get, need, now, one, put, scalar
+from .base import Problem, data_root, dumps, get, need, now, one, put, scalar, fingerprint
 from .context import checkpoint, hint
 from .presence import observe
 from .files import guard_after, guard_write
@@ -47,6 +47,63 @@ def deny(side, reason):
                                   "permissionDecisionReason":reason}}
 
 
+def room_call(side,payload):
+    """Only our own MCP calls are eligible for a credential refresh cue."""
+    if side=="codex":
+        name=payload.get("tool_name","")
+        args=payload.get("tool_input",{})
+        if not isinstance(name,str) or not name.startswith("mcp__dual_room__"):
+            return
+        name=name.removeprefix("mcp__dual_room__")
+    else:
+        tool=payload.get("toolCall") or {}
+        name=tool.get("name","")
+        args=tool.get("args") or {}
+        if name=="call_mcp_tool" and isinstance(args,dict):
+            server=args.get("ServerName") or args.get("serverName") or args.get("server_name") or args.get("server")
+            if server not in ("bridge","dual_room","codex-dual-agent/bridge","codex-dual-agent"):
+                return
+            name=args.get("ToolName") or args.get("toolName") or args.get("tool_name") or args.get("tool")
+            args=args.get("Arguments") or args.get("arguments") or args.get("args") or {}
+        elif isinstance(name,str) and re.fullmatch(r"mcp_(?:bridge|dual_room|codex[-_]dual[-_]agent(?:_bridge)?)_room_\w+",name):
+            name="room_"+name.rsplit("_room_",1)[-1]
+        else:
+            return
+    if isinstance(args,str):
+        try:
+            args=json.loads(args)
+        except ValueError:
+            return
+    if name in ("room_pair","room_context","room_control","room_report","room_send","room_claim","room_task","room_search") and isinstance(args,dict):
+        return name,args
+
+
+def refresh_cue(db,side,session,call):
+    from .context import next_notice
+    name,args=call
+    peer=one(db,"SELECT ref,session FROM peers WHERE side=?",side)
+    meta=get(db,"room")
+    if (not peer or peer["session"]!=session or meta["state"]!="active" or get(db,"solo:"+side)
+            or args.get("notice") or args.get("room") not in (None,"",meta["id"])):
+        return ""
+    if name=="room_pair" and args.get("action","status")!="status":
+        return ""
+    stale=(args.get("epoch") is not None and args["epoch"]!=meta["epoch"]) or (
+           args.get("ref") and args["ref"]!=peer["ref"])
+    missing=not args.get("ref") and (get(db,"recover:"+side) or next_notice(db,side))
+    if not (stale or missing):
+        return ""
+    latest=next_notice(db,side)
+    signature=fingerprint(dumps([meta["epoch"],latest,name=="room_pair",get(db,"repairGeneration","")]))
+    old=get(db,"refreshHint:"+side,{})
+    if old.get("signature")==signature and now()-old.get("at",0)<120:
+        return ""
+    put(db,"refreshHint:"+side,{"signature":signature,"at":now()})
+    action=("只检查 room_pair action=status，勿取件、发测试或派单。" if name=="room_pair" else
+            "用 room_context recover=true 读检查点。核对当前任务和版本，勿重放旧操作。")
+    return f"[CDA4-CONTEXT] 当前绑定 room={meta['id']} ref={peer['ref']} epoch={meta['epoch']}。{action}"
+
+
 def handle(side, event, payload, lib=None):
     if payload.get("agent_id") or payload.get("agent_type"):
         return {}
@@ -71,6 +128,17 @@ def handle(side, event, payload, lib=None):
         from .access import access
         track=access(db,side)!="chat"
     if event in ("PreToolUse","PostToolUse"):
+        collaboration=room_call(side,payload)
+        if collaboration:
+            if event!="PreToolUse":
+                return {}
+            with lib.connect(rid) as db:
+                extra=refresh_cue(db,side,session,collaboration)
+            if not extra:
+                return {}
+            if side=="codex":
+                return {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":extra}}
+            return {"injectSteps":[{"systemMessage":{"systemMessage":extra}}]}
         paths = edits(side,payload) if track else []
         call=str(payload.get("tool_use_id") or (payload.get("toolCall") or {}).get("id") or "")
         if event=="PostToolUse":

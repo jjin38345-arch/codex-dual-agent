@@ -195,7 +195,7 @@ def agentapi():
     return shutil.which("agentapi.exe") or shutil.which("agentapi") or shutil.which("agentapi.bat")
 
 
-def send_native(target, session, notice, *, sidecar=False, execute=subprocess.run):
+def send_native(target, session, notice, *, sidecar=False, execute=subprocess.run, project=""):
     session = identity(session, target)
     # Never pass arbitrary project/user content through the host command line.
     need(re.fullmatch(r"[A-Za-z0-9 _:.,\[\]/-]{1,520}", notice) or
@@ -207,16 +207,22 @@ def send_native(target, session, notice, *, sidecar=False, execute=subprocess.ru
            if target == "codex" else [binary, "send-message", session, notice])
     if target == "agy" and binary == os.environ.get("ANTIGRAVITY_AGENTAPI_EXE"):
         cmd.insert(1,"agentapi")
+    from .relay import env_for,host_error,DIAG
+    options={"env":env_for(project)} if target=="agy" else {}
     try:
         completed = execute(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                            timeout=18, encoding="utf-8", errors="replace", **app_args())
+                            timeout=18, encoding="utf-8", errors="replace", **options, **app_args())
     except FileNotFoundError:
         return "waiting", "未安装客户端命令"
-    except (subprocess.TimeoutExpired, OSError):
-        return "uncertain", "投递结果不明，请核对原聊天，未自动重发"
+    except subprocess.TimeoutExpired:
+        return "uncertain", "宿主响应超时，结果不明，请核对原聊天。未自动重发。"
+    except OSError:
+        return "uncertain", "启动宿主命令时出错，结果待核实。未自动重发。"
     output = (completed.stderr or "") + (completed.stdout or "")
     if "was queued" in output.lower() or "could not resume" in output.lower():
         return "queued", "已排队，宿主未确认唤醒"
-    if completed.returncode != 0:
-        return "uncertain", f"宿主返回 {completed.returncode}，请核对原聊天"
+    error=host_error(completed)
+    if error:
+        prefix=f"宿主返回 {completed.returncode}" if completed.returncode else "宿主报告错误"
+        return "uncertain", prefix+" · "+DIAG[error]+" 请核对原聊天，未自动重发。"
     return "queued", "已提交，等待目标客户端回执"

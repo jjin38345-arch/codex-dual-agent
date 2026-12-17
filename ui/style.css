@@ -607,3 +607,8 @@ button.regenerate-room{margin:4px 0 0;padding-left:0}
 @media(min-width:1021px) and (max-width:1225px){#subtitle .signal-list{display:none}}
 @media(max-width:645px){.link-row{align-items:flex-start;flex-direction:column;gap:6px}.link-row .signal-list{gap:10px}}
 @media(max-width:485px){#subtitle{display:none}}
+
+#panelRecovery:not([hidden]){position:fixed;z-index:101;bottom:18px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:space-between;gap:12px;width:max-content;max-width:min(94vw,660px);padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:var(--warn);color:var(--gold);box-shadow:0 8px 28px #142c261a;line-height:1.6;font-size:13px}
+#panelRecovery button{background:var(--bg);color:var(--ink);border-color:var(--line)}
+dialog #panelRecovery:not([hidden]){position:sticky;bottom:0;left:auto;transform:none;width:100%;margin-top:10px}
+@media(max-width:480px){#panelRecovery:not([hidden]){align-items:stretch;flex-direction:column;gap:6px}}

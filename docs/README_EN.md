@@ -4,7 +4,7 @@
   <p><strong>Two-way collaboration for Codex and Antigravity</strong></p>
   <p>Pair two chats once. Start from either chat and let the agents divide the work, review each other’s results and deliver one answer.</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip">Download for Windows v4.3.6</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip">Download for Windows v4.3.7</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
     <a href="#how-it-works">How it works</a> ·
     <a href="#features">Features</a> ·
@@ -77,7 +77,7 @@ Check both plugin versions and explain how to open the panel and finish any pend
 
 ### Manual installation
 
-Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip) and [SHA-256 checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.6/codex-dual-agent-4.3.6-windows.zip.sha256). Verify the checksum with `Get-FileHash`, extract the ZIP and double-click `Install.cmd`.
+Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip) and [SHA-256 checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip.sha256). Verify the checksum with `Get-FileHash`, extract the ZIP and double-click `Install.cmd`.
 
 **After installation or an update**, reload both plugins. Review Dual Agent in Codex Desktop under **Settings → Hooks**. Keep both clients and plugins available while collaborating.
 

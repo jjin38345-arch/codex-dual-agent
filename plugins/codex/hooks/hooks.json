@@ -24,7 +24,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "apply_patch|Edit|Write|write_file|edit_file",
+        "matcher": "apply_patch|Edit|Write|write_file|edit_file|^mcp__dual_room__room_(pair|context|search|send|task|claim|report|control)$",
         "hooks": [
           {
             "type": "command",

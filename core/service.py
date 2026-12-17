@@ -146,11 +146,17 @@ def route(db, folder, actor, name, a, conflicts=()):
         need(row and valid(db,row) and row["state"] in ("uncertain","queued","waiting")
              and a.get("confirm") is True and row["reason"]!="smoke", "需要确认旧消息尚未执行")
         from .delivery import arrived,outstanding
+        from .relay import held
+        blocked=held(db,row["target"])
+        need(not blocked or blocked["id"]==row["id"],"请先核对前一条未投递的提醒。")
         prior=outstanding(db,row["target"])
         if prior:
             need(prior==row["id"] or scalar(db,"SELECT state FROM outbox WHERE id=?",prior) in ("expired","fetched"),
                  "请先核对正在投递的原生提醒")
             arrived(db,row["target"],prior)
+        if blocked:
+            put(db,"deliveryHold:"+row["target"],{})
+            put(db,"preflight:"+row["target"],{})
         db.execute("UPDATE outbox SET state='waiting',updated=?,after=0,detail='用户要求再次投递' WHERE id=?",
                    (now(),row["id"]))
         return {"notice":row["id"]}
@@ -166,7 +172,8 @@ def operate(lib,rid,actor,name,a):
         conflicts=set()
         with owner(home()/"file-ownership.lock"):
             with lib.connect(rid,False) as db:
-                need(a.get("ref")==scalar(db,"SELECT ref FROM peers WHERE side=?",actor),"未配对的客户端")
+                need(a.get("ref")==scalar(db,"SELECT ref FROM peers WHERE side=?",actor),
+                     "协作凭据已变化，未执行文件操作。请用当前原聊天的插件提示读取 room_context，核对任务版本再继续。")
                 candidates=guarded_paths(db,items)
             if candidates:
                 for item in lib.list():
@@ -276,6 +283,15 @@ def dispatch(lib, side, name, a, *, host_session=None):
     need(name in ("room_context","room_search","room_send","room_task","room_claim","room_report","room_control"),
          "未知协作工具")
     rid = a.get("room")
+    # A host-confirmed native thread may recover its own context. Never substitute
+    # credentials for a write, a notice, a different room or a stale page.
+    if (name=="room_context" and not a.get("notice") and not a.get("page") and
+            a.get("recover") is True and host_session and rid and lib.find(side,host_session)==rid):
+        with lib.connect(rid,False) as db:
+            current=get(db,"room")
+            peer=one(db,"SELECT ref,session FROM peers WHERE side=?",side)
+            if current["state"]=="active" and peer and peer["session"]==host_session:
+                a={"room":rid,"ref":peer["ref"],"epoch":current["epoch"],"recover":True}
     if name=="room_context" and not a.get("notice") and not a.get("ref"):
         need(host_session,"当前工具没有收到原生聊天身份，无法确认配对。请使用本轮插件提示中的 room、ref，或到协作中心检测配对。无需解绑。")
         # Only the session provided by the host can recover the current binding.
