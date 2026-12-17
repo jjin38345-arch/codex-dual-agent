@@ -7,6 +7,7 @@
     <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip">Download for Windows v4.3.7</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
     <a href="#how-it-works">How it works</a> ·
+    <a href="#paired-but-no-reply">No reply?</a> ·
     <a href="#features">Features</a> ·
     <a href="GUIDE.md">Guide (中文)</a> ·
     <a href="../CHANGELOG.md">Changelog (中文)</a> ·
@@ -35,6 +36,21 @@ Ordinary questions stay with the agent you address. **You can leave the panel cl
 If the project is missing when creating a Codex chat, add its folder in Codex Desktop with `Ctrl+O`, then select **刷新项目** (Refresh projects). For new chats, select **创建并自动配对** (Create and pair). For two existing chats, choose **配对两个已有会话**, then **核对配对** and **确认并配对** to verify and confirm.
 
 </details>
+
+## Paired but no reply
+
+Green dots show that the plugins are online. If **核对待办** appears at the top and the recipient shows **待确认空闲** or **未发送，待核实**, the reminder is still waiting. Keep the existing pair.
+
+1. Click **核对待办** and expand **连接与投递详情** (Connection and delivery).
+2. In the recipient’s card, click the blue **核对待办 #** link for your pending item. The number will vary.
+3. Check the original chat. Once it is idle and the same reminder is not already queued, click **已确认空闲，投递一次** (Send once). This can start a model turn.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="images/confirm-idle-mobile.png">
+  <img src="images/confirm-idle.png" width="100%" alt="Check pending items, select the recipient’s item number, and confirm the original chat is idle to send once">
+</picture>
+
+**已取上下文** on that item confirms the agent fetched it. For **等待回执** or **投递待核实**, check the original chat before considering another attempt. **一键修复** checks the connection and sync without resending messages.
 
 ## Features
 
