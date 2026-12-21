@@ -4,7 +4,7 @@
   <p><strong>Two-way collaboration for Codex and Antigravity</strong></p>
   <p>Pair two chats once. Start from either chat and let the agents divide the work, review each other’s results and deliver one answer.</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip">Download for Windows v4.3.7</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip">Download for Windows v4.3.8</a> ·
     <a href="#install-with-an-agent">AI installation</a> ·
     <a href="#how-it-works">How it works</a> ·
     <a href="#paired-but-no-reply">No reply?</a> ·
@@ -75,7 +75,7 @@ Open **检测配对** (Check pairing). The plugins verify their connection local
 
 ## Installation
 
-On Windows, install and sign in to Codex and Antigravity. Make sure `codex`, `agy` and Python 3.10+ are available. Choose one installation method.
+On Windows, install and sign in to Codex and Antigravity. Make sure `agy` and Python 3.10+ are available. The installer looks for the Codex CLI bundled with the desktop app. Choose one installation method.
 
 ### Install with an agent
 
@@ -93,7 +93,7 @@ Check both plugin versions and explain how to open the panel and finish any pend
 
 ### Manual installation
 
-Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip) and [SHA-256 checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip.sha256). Verify the checksum with `Get-FileHash`, extract the ZIP and double-click `Install.cmd`.
+Download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip) and [SHA-256 checksum](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip.sha256). Verify the checksum with `Get-FileHash`, extract the ZIP and double-click `Install.cmd`.
 
 **After installation or an update**, reload both plugins. Review Dual Agent in Codex Desktop under **Settings → Hooks**. Keep both clients and plugins available while collaborating.
 

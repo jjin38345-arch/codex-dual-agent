@@ -9,11 +9,14 @@ from assemble import SOURCE, NAME, MARKET, VERSION
 SLOT=NAME+"@"+MARKET
 sys.path.insert(0,str(SOURCE))
 from core.base import app_args,home,dumps,need
+from core.adapters import codex_exe
 
 
 def inspect(include_mcp=False):
     market=home()/"market/.agents/plugins/marketplace.json"
-    proc=subprocess.Popen(["codex","app-server","--stdio"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+    cli=codex_exe()
+    need(cli,"未找到 Codex CLI，请检查桌面安装或 CDA_CODEX_CLI。")
+    proc=subprocess.Popen([cli,"app-server","--stdio"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL,encoding="utf8",errors="replace",**app_args())
     timer=threading.Timer(35,proc.kill)
     timer.start()
@@ -43,7 +46,7 @@ def inspect(include_mcp=False):
              "trust":sorted({str(r.get("trustStatus",r.get("trust"))) for r in records}),
              "skills":len(pl["skills"]),"version":pl["summary"].get("localVersion") or pl["summary"].get("version")}
         if not out["version"]:
-            listing=subprocess.run(["codex","plugin","list","--marketplace",MARKET,"--json"],
+            listing=subprocess.run([cli,"plugin","list","--marketplace",MARKET,"--json"],
                                    capture_output=True,text=True,encoding="utf8",timeout=12,**app_args())
             if listing.returncode==0:
                 installed=json.loads(listing.stdout).get("installed",[])

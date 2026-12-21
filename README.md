@@ -4,7 +4,7 @@
   <p><strong>Codex × Antigravity 双向协作插件</strong></p>
   <p>配对一次，之后在任一端发指令。Codex 和 Antigravity 自主分工、交叉复核，由牵头方汇总交付。</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip">下载 Windows 版 v4.3.7</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip">下载 Windows 版 v4.3.8</a> ·
     <a href="#ai-安装">AI 安装</a> ·
     <a href="#怎么用">使用流程</a> ·
     <a href="#已配对但对方没收到消息">收不到消息</a> ·
@@ -75,7 +75,7 @@
 
 ## 安装
 
-适用于 Windows。先安装并登录 Codex 和 Antigravity，确认 `codex`、`agy` 和 Python 3.10+ 可用。以下方式任选一种。
+适用于 Windows。先安装并登录 Codex 和 Antigravity，确认 `agy` 和 Python 3.10+ 可用。安装器会自动查找桌面端附带的 Codex。以下方式任选一种。
 
 ### AI 安装
 
@@ -93,7 +93,7 @@
 
 ### 手动安装
 
-下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.7/codex-dual-agent-4.3.7-windows.zip.sha256)，[校验下载](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip.sha256)，[校验下载](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
 
 **安装或升级后**，重新加载两端插件，在 Codex 桌面端 **设置 → 钩子 → 双向协作** 审阅本插件。协作期间保持两个客户端和插件可用。
 

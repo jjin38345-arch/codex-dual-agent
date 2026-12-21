@@ -14,7 +14,7 @@
 
 ## Windows 安装
 
-1. 安装两个桌面客户端，确认 `codex --version`、`agy --version` 和 `python --version` 可用。需要 Python 3.10 以上、venv 和支持 FTS5 的 SQLite。主程序只使用标准库。
+1. 安装两个桌面客户端，确认 `agy --version` 和 `python --version` 可用。安装器会自动查找桌面端附带的 Codex，无需手动填写版本目录。需要 Python 3.10 以上、venv 和支持 FTS5 的 SQLite。主程序只使用标准库。
 2. 从项目的 [Releases](https://github.com/jjin38345-arch/codex-dual-agent/releases) 选择 Windows ZIP 及同名 `.sha256`，或使用维护者提供的离线包。用 `Get-FileHash -Algorithm SHA256` 核对，解压后双击 `Install.cmd`。
 3. 重新加载两端插件。在 Codex 桌面端打开 **设置 → 钩子**（终端版使用 `/hooks`），审阅来自 `codex-dual-agent@dual-agent-local` 的 8 个钩子。未信任的钩子会被跳过。
 4. 在 Antigravity 左侧栏点击 **协作中心** 即可打开完整面板。也可以双击安装包里的 `Open-Panel.cmd`。聊天旁的 **共同会话** 可随时查看两端消息。
@@ -23,10 +23,10 @@
 
 ### 校验下载
 
-下载同一版本的两个文件，在下载目录打开 PowerShell。以下命令核对 v4.3.7。升级其他版本时替换文件名中的版本号。
+下载同一版本的两个文件，在下载目录打开 PowerShell。以下命令核对 v4.3.8。升级其他版本时替换文件名中的版本号。
 
 ```powershell
-$zip = 'codex-dual-agent-4.3.7-windows.zip'
+$zip = 'codex-dual-agent-4.3.8-windows.zip'
 $expected = ((Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+')[0]
 if ($expected -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
     throw 'SHA-256 mismatch'

@@ -109,6 +109,12 @@ class MaintenanceTest(RoomTest):
         self.assertFalse((src/".switching").exists())
         self.assertEqual(self.task()["stage"],"assigned")
 
+    def test_current_release_is_not_an_upgrade(self):
+        current=release(up.__version__)
+        with patch("core.updates.read_public",return_value=dumps([current]).encode()):
+            self.assertIsNone(up.check()["candidate"])
+
+    @patch("core.updates.__version__", "4.3.7")
     def test_release_selection(self):
         stable=release()
         beta=release("4.4.0-beta.1",True)
@@ -121,6 +127,7 @@ class MaintenanceTest(RoomTest):
         with patch("core.updates.read_public",return_value=dumps([older]).encode()):
             self.assertIsNone(up.check()["candidate"])
 
+    @patch("core.updates.__version__", "4.3.7")
     def test_checked_update_requires_unchanged_source(self):
         bad=release()
         bad["assets"][0]["browser_download_url"]="https://other.invalid/release.zip"
@@ -144,6 +151,7 @@ class MaintenanceTest(RoomTest):
             with self.assertRaises(Problem):
                 up.extract_release(blob,meta,self.base/"refused")
 
+    @patch("core.updates.__version__", "4.3.7")
     def test_offline_bundle(self):
         blob,meta=archive()
         release_dir=self.base/"releases"

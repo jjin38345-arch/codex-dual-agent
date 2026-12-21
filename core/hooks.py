@@ -61,7 +61,7 @@ def room_call(side,payload):
         args=tool.get("args") or {}
         if name=="call_mcp_tool" and isinstance(args,dict):
             server=args.get("ServerName") or args.get("serverName") or args.get("server_name") or args.get("server")
-            if server not in ("bridge","dual_room","codex-dual-agent/bridge","codex-dual-agent"):
+            if server not in ("bridge","dual_room","codex-dual-agent/bridge","codex-dual-agent_bridge","codex-dual-agent"):
                 return
             name=args.get("ToolName") or args.get("toolName") or args.get("tool_name") or args.get("tool")
             args=args.get("Arguments") or args.get("arguments") or args.get("args") or {}
@@ -104,6 +104,45 @@ def refresh_cue(db,side,session,call):
     return f"[CDA4-CONTEXT] 当前绑定 room={meta['id']} ref={peer['ref']} epoch={meta['epoch']}。{action}"
 
 
+def agy_read_args(db,session,tool,call):
+    """Only the bundled bridge can receive a binding from this native conversation."""
+    name,args=call
+    if name not in ("room_pair","room_context") or any(k in args for k in ("ref","page","notice")):
+        return {}
+    if name=="room_pair" and (args.get("action","status")!="status" or args.get("session",session)!=session):
+        return {}
+    if name=="room_context" and (get(db,"solo:agy") or get(db,"checkedPrompt:agy")):
+        return {}
+    meta=get(db,"room")
+    peer=one(db,"SELECT ref,session FROM peers WHERE side='agy'")
+    epoch=args.get("epoch",meta["epoch"])
+    if (not peer or peer["session"]!=session or meta["state"]!="active" or
+            type(epoch) is not int or epoch!=meta["epoch"] or args.get("room",meta["id"])!=meta["id"]):
+        return {}
+    address={"room":meta["id"],"ref":peer["ref"],"epoch":epoch}
+    if tool["name"]=="call_mcp_tool":
+        outer=tool["args"]
+        if (outer.get("ServerName") not in ("codex-dual-agent_bridge","codex-dual-agent/bridge")
+                or outer.get("ToolName")!=name or set(outer)-{"ServerName","ToolName","Arguments"}):
+            return {}
+        raw=outer.get("Arguments",{})
+        if not isinstance(raw,(dict,str)) or (isinstance(raw,str) and not raw.strip()):
+            return {}
+        merged={**args,**address}
+        return {"overwrite":{"Arguments":dumps(merged) if isinstance(raw,str) else merged}}
+    if tool["name"]=="mcp_codex-dual-agent_bridge_"+name and isinstance(tool.get("args",{}),dict):
+        return {"overwrite":address}
+    return {}
+
+
+def agy_prompt(message):
+    # Ignore host attachments and settings. Never interpret metadata as user commands.
+    m=re.fullmatch(r"\s*<USER_REQUEST>((?:(?!</?USER_REQUEST>).)*)</USER_REQUEST>"
+                   r"(?:\s*<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>)?"
+                   r"(?:\s*<USER_SETTINGS_CHANGE>.*?</USER_SETTINGS_CHANGE>)?\s*",message,re.S)
+    return m[1].strip() if m else message
+
+
 def handle(side, event, payload, lib=None):
     if payload.get("agent_id") or payload.get("agent_type"):
         return {}
@@ -133,12 +172,20 @@ def handle(side, event, payload, lib=None):
             if event!="PreToolUse":
                 return {}
             with lib.connect(rid) as db:
+                if side=="agy":
+                    update=agy_read_args(db,session,payload["toolCall"],collaboration)
+                    if update:
+                        return update
                 extra=refresh_cue(db,side,session,collaboration)
+                if side=="agy" and extra:
+                    # PreToolUse has no injectSteps. Store only a short-lived cue
+                    # descriptor, never the ref or the user's call arguments.
+                    put(db,"agyRefresh",{"at":now(),"epoch":get(db,"room")["epoch"],
+                                         "status":collaboration[0]=="room_pair"})
+                    return {}
             if not extra:
                 return {}
-            if side=="codex":
-                return {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":extra}}
-            return {"injectSteps":[{"systemMessage":{"systemMessage":extra}}]}
+            return {"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":extra}}
         paths = edits(side,payload) if track else []
         call=str(payload.get("tool_use_id") or (payload.get("toolCall") or {}).get("id") or "")
         if event=="PostToolUse":
@@ -149,11 +196,10 @@ def handle(side, event, payload, lib=None):
                 db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
                 if paths:
                     guard_after(db,side,paths,payload.get("cwd"),call)
-                extra=hint(db,side,tool=True)
-                if extra:
-                    if side=="codex":
+                if side=="codex":
+                    extra=hint(db,side,tool=True)
+                    if extra:
                         return {"hookSpecificOutput":{"hookEventName":event,"additionalContext":extra}}
-                    return {"injectSteps":[{"systemMessage":{"systemMessage":extra}}]}
                 return {}
         if not paths:
             return {}
@@ -170,6 +216,8 @@ def handle(side, event, payload, lib=None):
         if event in ("Stop","Interrupt","SessionEnd"):
             with lib.connect(rid) as db:
                 if get(db,"room")["state"]=="active":
+                    if side=="agy" and get(db,"agyRefresh"):
+                        put(db,"agyRefresh",{})
                     if side=="agy" and get(db,"checkedPrompt:"+side):
                         put(db,"checkedPrompt:"+side,"")
                     still=payload.get("continuationActive") or payload.get("fullyIdle") is False
@@ -188,6 +236,8 @@ def handle(side, event, payload, lib=None):
     message = payload.get("lastUserInput" if side=="agy" else "prompt") or ""
     if not isinstance(message,str):
         message=""
+    if side=="agy":
+        message=agy_prompt(message)
     marker = _MARKER.match(message.lstrip())
     notice = marker[1] if marker else ""
     model = str(payload.get("modelName") or payload.get("model") or "")[:140]
@@ -225,15 +275,19 @@ def handle(side, event, payload, lib=None):
             db.execute("UPDATE peers SET hook_seen=? WHERE side=?",(now(),side))
             return {}
         db.execute("UPDATE peers SET hook_seen=?,last_seen=? WHERE side=?",(now(),now(),side))
+        if side=="agy" and event=="SessionStart":
+            put(db,"recover:agy",True)
+            return {}
         query=message.strip()
-        if side=="agy":
-            query=query.removeprefix("<USER_REQUEST>").removesuffix("</USER_REQUEST>").strip()
         from .intent import link_query
         checking=event in ("UserPromptSubmit","PreInvocation") and link_query(query)
         command=""
         if event in ("UserPromptSubmit","PreInvocation") and not marker and not checking:
             from .intent import trigger
             command=trigger(db,side,message,payload)
+        refresh=get(db,"agyRefresh",{}) if side=="agy" else {}
+        if refresh:
+            put(db,"agyRefresh",{})
         if checking:
             info=(f"[CDA4-CONTEXT] 本次仅检查配对。room_pair action=status room={rid} ref={peer['ref']} "
                   f"epoch={get(db,'room')['epoch']}。不派单、不确认收件、不转发凭据。")
@@ -245,7 +299,14 @@ def handle(side, event, payload, lib=None):
         else:
             if side=="agy" and get(db,"checkedPrompt:"+side):
                 put(db,"checkedPrompt:"+side,"")
-            info=hint(db,side,reset=reset,notice=notice,model_changed=changed,command=command)
+            if (refresh and refresh.get("epoch")==get(db,"room")["epoch"] and
+                    0<=now()-refresh["at"]<120 and not get(db,"solo:agy") and not notice and not command):
+                address=f"room={rid} ref={peer['ref']} epoch={refresh['epoch']}"
+                action=("仅核对 room_pair action=status，不取件。" if refresh["status"] else
+                        "用 room_context recover=true 核对进度，勿重放旧操作。")
+                info=f"[CDA4-CONTEXT] {address} {action}"
+            else:
+                info=hint(db,side,reset=reset,notice=notice,model_changed=changed,command=command)
     if not info:
         return {}
     if side=="agy":

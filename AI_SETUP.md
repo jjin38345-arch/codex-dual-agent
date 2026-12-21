@@ -17,11 +17,10 @@
 ## 安装前检查
 
 1. 只处理 `jjin38345-arch/codex-dual-agent`。安装目标是当前用户的两个插件。检查两个桌面客户端是否已安装，在用户本人登录的环境中运行。
-2. 在 PowerShell 中确认以下命令成功。没有相应客户端、命令或依赖时，指出缺少的项目，保留现有配置。安装器使用 Python 标准库，会单独创建虚拟环境。
+2. 在 PowerShell 中确认以下命令成功。安装器会自动查找桌面端附带的 Codex，无需先把 `codex` 加入 PATH。缺少客户端或依赖时，指出缺少的项目，保留现有配置。安装器使用 Python 标准库，会单独创建虚拟环境。
 3. 如果已经装好目标版本，只做验证。已有更新版本时保留新版。升级前先确认没有进行中的协作，沿用现有存储位置。
 
 ```powershell
-codex --version
 agy --version
 python -B -X utf8 -c "import sys, sqlite3, venv; assert sys.version_info >= (3, 10); sqlite3.connect(':memory:').execute('CREATE VIRTUAL TABLE docs USING fts5(body)'); print(sys.version.split()[0], sqlite3.sqlite_version)"
 ```
@@ -59,7 +58,7 @@ python -B -X utf8 scripts/verify_host.py
 | 检查项 | 如何判断 |
 | --- | --- |
 | 安装版本 | `doctor` 的 `codexInstalled` 为真，`agyVersion` 与目标版本一致。`verify_host.py` 返回的 `version` 也应匹配 |
-| Codex | `enabled` 为真，`mcp` 含 `dual_room`。v4.3.7 应识别 8 个钩子和 8 个核心协作工具。支持内嵌面板的宿主可另列出界面入口。请用户自行在桌面端「设置 → 钩子」或终端版 `/hooks` 审阅 `codex-dual-agent@dual-agent-local` |
+| Codex | `enabled` 为真，`mcp` 含 `dual_room`。v4.3.8 应识别 8 个钩子和 8 个核心协作工具。支持内嵌面板的宿主可另列出界面入口。请用户自行在桌面端「设置 → 钩子」或终端版 `/hooks` 审阅 `codex-dual-agent@dual-agent-local` |
 | Antigravity | `sidecarConfigured` 表示已配置。`sidecarOnline`、`agentapi` 表示当前连接情况。未就绪时提示用户重新加载插件，检查 **设置 → 协作与诊断** |
 | 面板 | 提示用户直接点击 Antigravity 左侧栏的 **协作中心**。备用入口为随包的 `Open-Panel.cmd` |
 

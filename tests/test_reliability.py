@@ -337,6 +337,11 @@ class AccessRefresh(RoomTest):
                 "args":{"room":self.rid,"epoch":self.epoch-1,"ref":self.original["agy"]}}})):
             before=self.snap()
             first=dumps(hooks.handle(s,"PreToolUse",payload,self.lib))
+            if s=="agy":
+                self.assertEqual(first,"{}")
+                pre={"conversationId":self.ids["agy"]}
+                first=dumps(hooks.handle(s,"PreInvocation",pre,self.lib))
+                self.assertIn("injectSteps",first)
             self.assertIn(self.refs[s],first)
             self.assertIn("recover=true",first)
             self.assertNotIn(self.refs[opposite(s)],first)
@@ -461,3 +466,63 @@ class PanelSession(RoomTest):
         self.assertEqual(first,self.call(PANEL,"room_send",**req))
         self.assertEqual(len(self.snap()["outbox"]),1)
         self.assertRaises(Problem,self.call,PANEL,"room_send",**{**req,"text":"改变内容"})
+
+class BridgeIdentity(RoomTest):
+    def invoke(self,name,args,server="codex-dual-agent_bridge",**extra):
+        payload=dict(conversationId=self.ids["agy"],toolCall=dict(name="call_mcp_tool",
+            args=dict(ServerName=server,ToolName=name,Arguments=args)),**extra)
+        return hooks.handle("agy","PreToolUse",payload,self.lib)
+
+    def test_wrapped_reads_without_host_session(self):
+        import json
+        for name,args in [("room_context",{}),("room_pair",{"action":"status"}),
+                          ("room_pair","{}"),("room_context",'{"recover":true}')]:
+            updated=self.invoke(name,args)["overwrite"]["Arguments"]
+            self.assertIsInstance(updated,type(args))
+            if isinstance(updated,str):
+                updated=json.loads(updated)
+            self.assertEqual(updated["ref"],self.refs["agy"])
+            req=dict(id=1,method="tools/call",params=dict(name=name,arguments=updated))
+            reply=mcp.result(req,self.lib,"agy",None)["result"]
+            self.assertFalse(reply["isError"],reply)
+            self.assertNotIn("identity_required",reply["content"][0]["text"])
+
+    def test_binding_boundaries(self):
+        for args in ({"epoch":0},{"ref":"obsolete"},{"room":"other"},{"notice":"abc"},{"page":1}):
+            self.assertNotIn("overwrite",self.invoke("room_context",args))
+        self.assertFalse(self.invoke("room_context",{},"other"))
+        self.assertFalse(self.invoke("room_context",{},rootConversationId=str(uuid.uuid4())))
+        self.assertFalse(self.invoke("room_pair",{"session":str(uuid.uuid4())}))
+        self.assertFalse(self.invoke("room_send",{}))
+        with self.lib.connect(self.rid) as db:
+            put(db,"solo:agy",True)
+        self.assertNotIn("overwrite",self.invoke("room_context",{}))
+        self.call("panel","room_control",action="pause")
+        self.assertFalse(self.invoke("room_pair",{}))
+
+    def test_request_envelope(self):
+        self.assertEqual(hooks.agy_prompt("<USER_REQUEST>你好</USER_REQUEST>\n<ADDITIONAL_METADATA>你们一起做</ADDITIONAL_METADATA><USER_SETTINGS_CHANGE>x</USER_SETTINGS_CHANGE>"),"你好")
+
+    @unittest.skipUnless(os.name=="nt","Windows desktop layout")
+    def test_cli_update(self):
+        from core.adapters import codex_exe
+        root=self.base/"OpenAI/Codex/bin"
+        old=root/("a"*16)/"codex.exe"
+        new=root/("b"*16)/"codex.exe"
+        flat=root/"codex.exe"
+        custom=self.base/"codex.exe"
+        for f in (old,new,flat,custom):
+            f.parent.mkdir(parents=True,exist_ok=True)
+            f.touch()
+        os.utime(old,(1_700_000_000,1_700_000_000))
+        with patch.dict(os.environ,{"LOCALAPPDATA":str(self.base),"CDA_CODEX_CLI":str(old)}),patch("core.adapters.shutil.which",return_value=None) as which:
+            self.assertEqual(codex_exe(),str(new))
+            self.assertEqual(codex_exe(str(custom)),str(custom))
+            old.unlink()
+            self.assertEqual(codex_exe(),str(new))
+            new.unlink()
+            self.assertEqual(codex_exe(),str(flat))
+            flat.unlink()
+            self.assertIsNone(codex_exe())
+            which.return_value=str(custom)
+            self.assertEqual(codex_exe(),str(custom))

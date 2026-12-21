@@ -47,9 +47,9 @@ class AppView:
         if not self.enabled:
             return []
         meta={"ui":{"resourceUri":URI,"visibility":["model","app"]}}
-        if self.side=="agy":
-            meta["com.google.antigravity/ui"]={"entrypoints":[{"type":"global","title":"协作中心"},
-                {"type":"aux_pane","title":"共同会话"}]}
+        # The bundled Sidecar owns the conversation pane. MCP owns the full-width view.
+        if self.global_view:
+            meta["com.google.antigravity/ui"]={"entrypoints":[{"type":"global","title":"协作中心"}]}
         return [{"name":"room_center","title":"协作中心",
                  "description":"打开已配对项目的协作中心。仅在请求查看面板时调用。",
                  "_meta":meta,"inputSchema":{"type":"object","properties":{},"additionalProperties":False}},

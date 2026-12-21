@@ -38,7 +38,13 @@ class TransportTest(RoomTest):
         invoke("initialize",capabilities={"extensions":{"io.modelcontextprotocol/ui":{},"com.google.antigravity/ui":{}}})
         tools={v["name"]:v for v in invoke("tools/list")["tools"]}
         entries=tools["room_center"]["_meta"]["com.google.antigravity/ui"]["entrypoints"]
-        self.assertEqual({e["type"] for e in entries},{"global","aux_pane"})
+        self.assertEqual(entries,[{"type":"global","title":"协作中心"}])
+        manifest=read_json(Path(__file__).resolve().parents[1]/"plugins/antigravity/sidecars/room/sidecar.json")
+        self.assertEqual(manifest["ui_config"]["views"],[{"path":"/",
+            "entrypoint":"SIDECAR_UI_ENTRYPOINT_AUX_PANE","title":"共同会话"}])
+        generic=AppView("agy")
+        generic.negotiate({"capabilities":{"extensions":{"io.modelcontextprotocol/ui":{}}}})
+        self.assertNotIn("com.google.antigravity/ui",generic.tools()[0]["_meta"])
         self.assertEqual(tools["room_ui"]["_meta"]["ui"]["visibility"],["app"])
         page=invoke("resources/read",uri=URI)["contents"][0]
         self.assertEqual(page["mimeType"],MIME)

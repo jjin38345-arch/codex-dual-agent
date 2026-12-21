@@ -14,6 +14,7 @@ import uuid
 
 from assemble import assemble, load, save, cp, SOURCE, NAME, MARKET, VERSION
 sys.path.insert(0,str(SOURCE))
+from core.adapters import codex_exe
 from core.base import (Problem, atomic, codex_home, dumps, home, need, read_json, app_args)
 
 SIDECAR=NAME+"/room"
@@ -146,7 +147,7 @@ class Install:
             assert_under(self.data,self.lab)
         if existing.get("data") and Path(existing["data"]).resolve()!=self.data:
             raise Problem("已安装版本请在协作中心的本地存储设置中迁移，避免跳过数据库校验")
-        self.cli=shutil.which("codex.exe") or shutil.which("codex")
+        self.cli=codex_exe()
         self.agy=shutil.which("agy.exe") or shutil.which("agy")
         self.conf=self.config/"config.json"
         self.backups=self.app/"backups"

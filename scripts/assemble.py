@@ -41,6 +41,13 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
         if not f.is_file():
             raise ValueError("缺少插件源文件")
     cp(need_files[0],market/".agents"/"plugins"/"marketplace.json")
+    if str(SOURCE) not in sys.path:
+        sys.path.insert(0,str(SOURCE))
+    from core.adapters import codex_exe
+    settings=dict(env or {k:os.environ[k] for k in ("CDA_HOME","CDA_DATA","CDA_OFFLINE") if os.environ.get(k)})
+    cli=codex_exe(settings.pop("CDA_CODEX_CLI",None))
+    if cli:
+        settings["CDA_CODEX_CLI"]=cli
     for component,dest,location in (("antigravity",agy,agy_path),("codex",codex,codex_path)):
         base=SOURCE/"plugins"/component
         installed=Path(location or dest).resolve()
@@ -65,7 +72,6 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
         mcp=dest/("mcp.json" if host else "mcp_config.json")
         config=load(mcp)
         command=[python,"-B","-X","utf8",str(installed/"entry.py")]
-        settings=env or {k:os.environ[k] for k in ("CDA_HOME","CDA_DATA","CDA_OFFLINE") if os.environ.get(k)}
         config["mcpServers"]["bridge"]={"command":python,"args":command[1:]+["mcp","codex" if host else "agy"],"env":settings}
         if host:
             # Codex 0.177.1 lists hooks but omits local stdio on the schema 1.0 loader.

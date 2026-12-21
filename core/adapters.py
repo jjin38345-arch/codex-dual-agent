@@ -15,24 +15,44 @@ from .base import (Problem, agy_home, app_args, codex_home, dumps, fingerprint, 
 from . import __version__
 
 
-def codex_exe():
-    # Desktop and a Sidecar may inherit different PATHs. Prefer the binary
-    # selected by the installer, then the Desktop-distributed CLI or PATH.
-    configured=os.environ.get("CDA_CODEX_CLI")
-    if configured:
-        p=Path(configured)
+def _codex_binary(path, *, desktop=False):
+    if not path:
+        return None
+    p=Path(path)
+    try:
         if p.is_absolute() and p.name.lower() in ("codex.exe","codex") and p.is_file():
-            return str(p)
-    if os.name=="nt":
-        local=os.getenv("LOCALAPPDATA")
-        if local:
-            directory=Path(local)/"OpenAI/Codex/bin"
-            candidates=[p for p in directory.glob("*/codex.exe")
-                        if re.fullmatch("[0-9a-fA-F]{16}",p.parent.name) and p.resolve()==p and p.is_file()]
-            if candidates:
-                return str(max(candidates,key=lambda p:p.stat().st_mtime_ns))
-        return shutil.which("codex.exe")
-    return shutil.which("codex.exe") or shutil.which("codex")
+            if not desktop or p.resolve()==p:
+                return str(p)
+    except (OSError,ValueError,RuntimeError):
+        pass
+    return None
+
+
+def codex_exe(configured=None):
+    """Re-resolve on every use. Desktop keeps old builds alongside the current one."""
+    selected=_codex_binary(configured or os.environ.get("CDA_CODEX_CLI"))
+    if os.name!="nt":
+        return selected or shutil.which("codex.exe") or shutil.which("codex")
+    local=Path(os.environ.get("LOCALAPPDATA") or Path.home()/"AppData/Local")
+    directory=local/"OpenAI/Codex/bin"
+    if selected and Path(selected).parent!=directory and Path(selected).parent.parent!=directory:
+        return selected  # Respect a custom installation outside the managed tree.
+    builds=[]
+    try:
+        for p in directory.glob("*/codex.exe"):
+            if not re.fullmatch("[0-9a-fA-F]{16}",p.parent.name) or not _codex_binary(p,desktop=True):
+                continue
+            try:
+                builds.append((p.stat().st_mtime_ns,str(p)))
+            except OSError:
+                continue  # The updater can remove a build during discovery.
+    except OSError:
+        pass
+    for _,path in sorted(builds,reverse=True):
+        if _codex_binary(path,desktop=True):
+            return path
+    return (_codex_binary(directory/"codex.exe",desktop=True) or
+            _codex_binary(shutil.which("codex.exe")) or _codex_binary(shutil.which("codex")))
 
 
 def native_turns(session, cursor=None):

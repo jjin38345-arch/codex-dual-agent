@@ -42,7 +42,7 @@ window.dualEmbed=(()=>{
     }
   });
   async function connect(){
-    if(!starting)starting=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.3.7'},appCapabilities:{}})
+    if(!starting)starting=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.3.8'},appCapabilities:{}})
       .then(async info=>{
         document.documentElement.dataset.theme=info.hostContext?.theme||'';
         send({method:'ui/notifications/initialized',params:{}});
