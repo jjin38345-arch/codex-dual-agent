@@ -36,8 +36,9 @@ class Visibility:
                 if t["result"]:
                     self.results.add(t["result"])
         if self.tasks:
-            for task, value in db.execute("SELECT task,text FROM events WHERE kind='result'"):
-                if task in self.tasks and value:
+            for (value,) in db.execute("SELECT text FROM events WHERE kind='result' AND task IN "
+                                      "(SELECT value FROM json_each(?))",(dumps(list(self.tasks)),)):
+                if value:
                     self.results.add(value)
 
     def protected(self, task, kind, source, text):

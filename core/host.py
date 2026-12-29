@@ -20,6 +20,7 @@ import urllib.parse
 import webbrowser
 
 from . import __version__
+from .assets import ASSETS
 from .adapters import agentapi
 from .base import (SIDES, Problem, agy_home, app_args, atomic, data_root, dumps, get, home, need,
                    now, read_json, rows, scalar, token)
@@ -30,7 +31,6 @@ from .store import Library, current_seq
 
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "ui"
-ASSETS = {"/":"index.html","/panel.js":"panel.js","/style.css":"style.css","/mark.svg":"mark.svg"}
 OFFLINE = os.environ.get("CDA_OFFLINE")=="1"
 PANEL_IDLE=12*3600
 
@@ -92,14 +92,16 @@ def ensure_host(lib):
     raise Problem("未能启动本机协作服务，请运行 doctor")
 
 
-def panel_url(lib):
+def panel_url(lib,*,side="",session=None):
     info = ensure_host(lib)
-    code = runtime_call(info,"/runtime/ticket")["ticket"]
+    code = runtime_call(info,"/runtime/ticket",{"side":side,"session":session})["ticket"]
     return f"http://127.0.0.1:{info['port']}/#ticket={code}"
 
 
-def open_panel(lib):
-    url = panel_url(lib)
+def open_panel(lib,*,alert="",side="",session=None):
+    url = panel_url(lib,side=side,session=session)
+    if alert:
+        url+="&"+urllib.parse.urlencode({"event":alert})
     if os.name=="nt":
         os.startfile(url)
     else:
@@ -134,6 +136,7 @@ class LocalServer(http.server.ThreadingHTTPServer):
         self.secret = token(32)
         self.sdk = os.getenv("ANTIGRAVITY_SIDECAR_UI_TOKEN","") if sidecar else ""
         self.tickets = {}
+        self.destinations = {}
         self.sessions = {}
         self.lock = threading.Lock()
         self.seen = now()
@@ -151,10 +154,12 @@ class LocalServer(http.server.ThreadingHTTPServer):
 
     def exchange(self, ticket):
         with self.lock:
-            need(isinstance(ticket,str) and self.tickets.pop(ticket,0)>now(),"入口已过期，请重新打开面板")
+            need(isinstance(ticket,str),"入口已过期，请重新打开面板")
+            entry=self.destinations.pop(ticket,None)
+            need(self.tickets.pop(ticket,0)>now(),"入口已过期，请重新打开面板")
             key = token(28)
             self.sessions[key] = now() + PANEL_IDLE
-            return {"session":key}
+            return {"session":key,**({"entry":entry} if entry else {})}
 
     def validate_panel(self,key,*,visible):
         # Sliding idle expiry only while authenticated. Replayed tickets and
@@ -168,14 +173,21 @@ class LocalServer(http.server.ThreadingHTTPServer):
                 self.sessions[key]=t+PANEL_IDLE
             return True
 
-    def issue(self):
+    def issue(self,source=None):
+        entry=None
+        if source and source.get("side") in SIDES:
+            from .workbench import route
+            entry=route(self.lib,source)
         with self.lock:
             for table in (self.tickets,self.sessions):
                 for key, expiry in list(table.items()):
                     if expiry <= now():
                         table.pop(key,None)
+                        self.destinations.pop(key,None)
             ticket = token(22)
             self.tickets[ticket] = now()+90
+            if entry:
+                self.destinations[ticket]=entry
         return {"ticket":ticket}
 
 
@@ -224,6 +236,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not s.sidecar:
                 if not self.local() or self.headers.get("Origin") not in (None,
                        "http://127.0.0.1:" + str(s.server_port), "http://localhost:" + str(s.server_port)):
+                    # Windows can reset a socket closed with an unread request body. Drain
+                    # bounded bytes only. Never parse or route a cross-origin operation.
+                    length=self.headers.get("Content-Length","")
+                    if length.isdecimal() and len(length)<=7 and 0<int(length)<=1_000_000:
+                        self.rfile.read(int(length))
                     return self.reply({"error":"仅允许本机面板访问"},403)
             n = int(self.headers.get("Content-Length","0"))
             need(0<n<=1_000_000 and self.headers.get_content_type()=="application/json","请求格式无效")
@@ -239,7 +256,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if path=="/runtime/ping":
                     return self.reply({"version":__version__,"data":str(s.lib.root)})
                 if path=="/runtime/ticket":
-                    return self.reply(s.issue())
+                    return self.reply(s.issue(args))
                 if path=="/runtime/shutdown":
                     s.done.set()
                     return self.reply({"closing":True})
@@ -256,7 +273,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             s.seen = now()
             need(path.startswith("/api/"),"请求路径无效")
             action = path[5:]
-            if action == "snapshot":
+            if action in ("snapshot","roomView"):
                 sig = etag(s.lib,args["room"])
                 data = panel(s.lib,action,args)
                 data.update({"signature":sig,"relay":pulse(s.lib),"issues":s.issues.get(args["room"],{})})
@@ -466,6 +483,9 @@ def serve(lib,sidecar=False):
         if not OFFLINE:
             from .creation import run as creation_loop
             threading.Thread(target=creation_loop,args=(server,),daemon=True).start()
+            if not sidecar:
+                from .alerts import run as notify
+                threading.Thread(target=notify,args=(server,),daemon=True,name="dual-notifications").start()
         server.timeout=.6
         try:
             while not server.done.is_set() and alive():

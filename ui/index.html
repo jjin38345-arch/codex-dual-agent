@@ -1,98 +1,116 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>协作中心 · Dual Agent</title>
-  <link rel="icon" href="/mark.svg"><link rel="stylesheet" href="/style.css">
-  <script src="/preload.js" defer></script><script src="/panel.js" defer></script>
+  <title>工作台 · Dual Agent</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/dialogs.css">
+  <script src="/preload.js" defer></script>
+  <script src="/panel.js" defer></script>
+  <script src="/sidebar.js" defer></script>
+  <script src="/pairing.js" defer></script>
+  <script src="/settings.js" defer></script>
+  <script src="/workbench.js" defer></script>
+  <script src="/tasks.js" defer></script>
+  <script src="/chat.js" defer></script>
+  <script src="/library.js" defer></script>
+  <script src="/navigation.js" defer></script>
 </head>
 <body>
 <div id="app">
   <button id="shade" aria-label="关闭会话列表" data-do="closeRail" tabindex="-1" hidden></button>
   <aside class="rail" id="rail" aria-label="共享会话侧栏">
-    <div class="brand"><img src="/mark.svg" alt=""><div>协作中心<small>DUAL AGENT</small></div>
-      <button class="icon" data-do="closeRail" data-icon="rail" aria-label="收起侧栏" title="收起侧栏"></button></div>
-    <button class="sideaction create" data-do="pair" data-icon="new">新建共享会话</button>
-    <button class="manage-pairs" data-do="oldPairs" data-icon="link">管理配对</button>
-    <label class="findspace" data-icon="search"><input type="search" autocomplete="off" id="spaceQuery" placeholder="搜索共享会话" aria-label="搜索共享会话"></label>
+    <div class="brand">
+      <button class="wordmark" data-do="home" aria-label="Dual Agent 工作台"><img src="/mark.svg" alt="">Dual Agent</button>
+      <button class="icon" data-do="closeRail" data-icon="rail" aria-label="收起侧栏" title="收起侧栏"></button>
+    </div>
+    <div class="railnav">
+      <button id="homeNav" data-do="home" data-icon="grid">工作台<span id="totalIssues"></span></button>
+      <button data-do="pair" data-icon="plus">新建共享会话</button>
+    </div>
+    <label class="findspace" data-icon="search"><input type="search" autocomplete="off" id="spaceQuery" placeholder="搜索会话" aria-label="搜索共享会话"><kbd>Ctrl K</kbd></label>
     <div class="spacefilters" aria-label="会话筛选">
       <button data-do="showLive" aria-pressed="true">会话 <span id="liveCount"></span></button>
       <button data-do="showArchived" aria-pressed="false">已归档 <span id="archivedCount"></span></button>
     </div>
     <div class="rooms" id="rooms" aria-label="会话列表"></div>
     <div class="railfoot">
-      <div class="footline"><button data-do="code" data-icon="link">配对码</button><button data-do="doctor" data-icon="pulse">连接诊断</button></div>
-      <button data-tab="settings" data-icon="settings" class="footsettings">设置<span id="version"></span></button>
-      <div class="disk"><span class="dot"></span><span id="data">本机存储</span></div>
+      <button data-do="oldPairs" data-icon="link">管理配对</button>
+      <button data-tab="settings" data-icon="settings">设置</button>
+      <div class="disk" data-icon="drive"><span id="data">本机存储</span><span id="version"></span></div>
     </div>
   </aside>
   <div id="spaceMenu" role="menu" aria-label="共享会话操作" hidden></div>
   <main>
     <header class="mast">
       <button class="icon" id="openRail" data-do="rooms" data-icon="rail" aria-label="打开会话侧栏" title="打开会话侧栏"></button>
-      <div class="logo"><img src="/mark.svg" alt=""><span id="pageTitle">协作中心</span></div>
-      <nav id="tabs" aria-label="视图" hidden>
-        <button data-tab="overview">概览</button><button data-tab="chat">共同会话</button><button data-tab="auto">自主协作</button><button data-tab="tasks">任务</button>
-        <button data-tab="files">文件</button><button data-tab="decisions">决策</button>
-        <button data-tab="history">历史</button><button data-tab="settings">设置</button>
-      </nav>
-      <button class="icon reload" data-do="refresh" title="刷新" aria-label="刷新">
-        <svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linejoin="round"><path d="M20 10a8 8 0 1 0-1.4 7M20 4v6h-6"/></svg>
-      </button>
-    </header>
-    <div class="top">
-      <button class="project" data-do="rooms" aria-label="项目列表">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 5h7l2 2h9v12H3z"/></svg>
-        <span id="title">项目列表</span><span>⌄</span></button>
-      <button class="icon" id="topMenu" data-do="currentMenu" data-icon="more" aria-label="当前共享会话操作" aria-haspopup="menu" title="会话操作" hidden></button>
-      <div class="space"><span id="subtitle">创建或连接两端聊天</span></div>
-      <div class="tools" id="tools" hidden>
-        <label class="mode" id="modeBox">协商 <select id="mode" aria-label="协商模式">
-          <option value="auto">自动判断</option><option value="always">始终协商</option><option value="off">关闭协商</option>
-        </select></label>
-        <button class="quiet" id="pairStatus" data-do="pairCheck" aria-label="检测配对" title="检测配对并查看修复选项" hidden><span>检测配对</span></button>
-        <button class="quiet" id="pause" data-do="pause">暂停</button>
-        <button class="quiet unlink" id="unlink" data-do="unbind" hidden>取消配对</button>
+      <button id="crumb" class="icon" data-do="home" aria-label="返回工作台" data-icon="back" hidden></button>
+      <strong id="pageTitle" tabindex="-1">工作台</strong>
+      <span id="subtitle" hidden></span>
+      <div class="space"></div>
+      <div id="boardFilter"></div>
+      <div id="tools" hidden>
+        <button id="pairStatus" data-do="permissions" data-icon="shield" aria-label="配对与权限"><span>配对与权限</span></button>
+        <button id="pause" data-do="pause" aria-label="暂停"></button>
         <button class="quiet" id="unarchive" data-do="restoreCurrent" hidden>移出归档</button>
-        <button class="primary mini" data-do="newTask" id="quickTask">＋ 新任务</button>
+        <button class="icon" id="topMenu" data-do="currentMenu" data-icon="more" aria-label="管理当前会话" aria-haspopup="menu" title="管理当前会话"></button>
       </div>
-    </div>
-    <div class="blank" id="welcome">
-      <div class="welcomeart" aria-hidden="true"><i>C</i><b>⟷</b><i>A</i></div>
-      <h2>让两个聊天一起工作</h2>
-      <p>一次新建两端聊天，或选择已有聊天。<br>在这里查看共同记录、分配工作、核对交付。</p>
-      <button class="primary" data-do="pair">＋　新建共享会话</button>
-      <button class="quiet" data-do="oldPairs">管理配对</button>
-      <button class="quiet" data-do="showArchived" id="seeArchived" hidden>查看已归档</button>
-      <p class="hint">只在本机保存。可随时取消配对，原聊天保持独立。</p>
-    </div>
-    <div id="workspace" hidden>
-      <div class="notice" id="notice" hidden></div>
-      <div class="canvas"><section class="central">
-        <div id="filters" hidden><form id="searchform"><input id="query" type="search" placeholder="关键词、任务编号或文件名" aria-label="搜索历史">
-          <select id="source" aria-label="消息来源"><option value="">全部来源</option><option value="panel">我</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
-          <button class="primary">搜索</button></form>
-          <div class="dates"><label>从 <input type="date" id="from"></label><label>至 <input type="date" id="to"></label><label><input type="checkbox" id="revisions"> 旧版本</label></div>
-        </div>
-        <div id="view" tabindex="0"></div>
-        <div class="compose" id="compose">
-          <form id="message">
-            <textarea id="text" aria-label="输入消息" placeholder="给协作方发消息，或新建一项分工…" rows="2" maxlength="64000" required></textarea>
-            <div class="actions">
-              <select id="target" aria-label="发送给"><option value="both">@ 双方</option><option value="codex">@ Codex</option><option value="agy">@ Antigravity</option></select>
-              <button type="button" class="quiet" data-do="newTask">＋ 分工</button><span class="spacer"></span>
-              <button class="primary" id="send">发送 ↑</button>
+      <div class="topicons">
+        <button class="icon" data-do="notifications" data-icon="bell" id="bell" aria-label="提醒记录" title="提醒记录"></button>
+        <button class="icon" data-do="refresh" data-icon="refresh" id="refresh" title="刷新" aria-label="刷新"></button>
+      </div>
+    </header>
+    <nav id="tabs" aria-label="项目视图" hidden>
+      <button data-tab="tasks" data-icon="task">任务</button>
+      <button data-tab="chat" data-icon="chat">共同会话</button>
+      <button data-tab="library" data-icon="folder">资料</button>
+      <span class="space"></span>
+      <button id="quickTask" class="primary" data-do="newTask" data-icon="plus">新任务</button>
+    </nav>
+    <div id="workspace" data-tab="home">
+      <div class="notice" id="notice" role="status" hidden></div>
+      <div class="canvas">
+        <section class="central">
+          <div id="filters" hidden>
+            <form id="searchform">
+              <input id="query" type="search" placeholder="搜索消息或文件名" aria-label="搜索历史">
+              <select id="source" aria-label="消息来源"><option value="">全部来源</option><option value="panel">我</option><option value="codex">Codex</option><option value="agy">Antigravity</option></select>
+              <button class="primary">搜索</button>
+              <button type="button" class="icon" data-do="endSearch" data-icon="close" aria-label="关闭搜索"></button>
+            </form>
+            <div class="dates">
+              <input id="filterTask" placeholder="任务编号" aria-label="任务编号">
+              <label>从 <input type="date" id="from"></label><label>至 <input type="date" id="to"></label>
+              <label><input type="checkbox" id="revisions"> 含旧版本</label>
             </div>
-          </form>
-          <small>Ctrl + Enter 发送 · 归档同步不会主动唤醒模型</small>
-        </div>
-      </section><aside id="right" class="right"></aside></div>
+          </div>
+          <div id="view" tabindex="-1" aria-label="主要内容"></div>
+          <div id="compose" hidden>
+            <div id="previousDraft" class="row" hidden>
+              <small>配对设置已变化，有未发送的旧草稿。</small>
+              <button class="link" data-do="recoverDraft">核对草稿</button>
+            </div>
+            <form id="message">
+              <textarea id="text" aria-label="输入消息" placeholder="发给协作方…" rows="2" maxlength="64000" required></textarea>
+              <div class="actions">
+                <select id="target" aria-label="发送给"><option value="both">@ 双方</option><option value="codex">@ Codex</option><option value="agy">@ Antigravity</option></select>
+                <span class="space"></span><small>Ctrl + Enter</small>
+                <button class="primary" id="send" data-icon="send">发送</button>
+              </div>
+            </form>
+          </div>
+        </section>
+        <aside id="right" class="right" hidden></aside>
+      </div>
     </div>
   </main>
 </div>
-<dialog id="dialog"><form id="dialogform">
-  <div class="dialogtop"><h2 id="dialogtitle"></h2><button type="button" class="icon" data-do="close" aria-label="关闭">×</button></div>
+<dialog id="dialog" aria-labelledby="dialogtitle"><form id="dialogform">
+  <div class="dialogtop"><h2 id="dialogtitle" tabindex="-1"></h2><button type="button" class="icon" data-do="close" aria-label="关闭" data-icon="close"></button></div>
   <div id="dialogbody"></div><div id="dialogerror" role="alert"></div>
   <div class="actions" id="dialogactions"><span class="spacer"></span>
     <button class="quiet" type="button" data-do="close">取消</button>

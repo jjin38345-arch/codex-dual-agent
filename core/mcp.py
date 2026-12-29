@@ -108,7 +108,7 @@ def result(request,lib,side,session,app=None):
             name=params.get("name")
             a=params.get("arguments",{})
             if app and name in ("room_center","room_ui"):
-                return dict(out,result=app.handle(lib,name,a))
+                return dict(out,result=app.handle(lib,name,a,host_session=session))
             need(name in NAMES and isinstance(a,dict),"工具名或参数无效")
             need(set(a).issubset(set(NAMES[name][1].split())),"传入了未定义的参数")
             resp=dispatch(lib,side,name,a,host_session=session)

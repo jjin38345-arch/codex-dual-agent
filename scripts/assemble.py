@@ -44,6 +44,8 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
     if str(SOURCE) not in sys.path:
         sys.path.insert(0,str(SOURCE))
     from core.adapters import codex_exe
+    from core.assets import validate
+    validate(SOURCE/"ui")
     settings=dict(env or {k:os.environ[k] for k in ("CDA_HOME","CDA_DATA","CDA_OFFLINE") if os.environ.get(k)})
     cli=codex_exe(settings.pop("CDA_CODEX_CLI",None))
     if cli:
@@ -59,6 +61,7 @@ def assemble(target,python,agy_path=None,codex_path=None,env=None):
         for path in (SOURCE/"ui").iterdir():
             if path.is_file() and path.suffix in (".html",".css",".js",".svg"):
                 cp(path,dest/"ui"/path.name)
+        validate(dest/"ui")
         cp(need_files[1],dest/"assets"/"mark.svg")
         shared=SOURCE/"plugins"/"shared"
         cp(shared/"entry.py",dest/"entry.py")

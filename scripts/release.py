@@ -24,15 +24,26 @@ ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gita
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
     "core":"__init__ __main__ access background batches adapters appview backups base context creation native desktop agenda intent delivery doctor editing files history hooks host lifecycle "
-           "coordination links maintenance mcp pairing presence recovery relay review schema service spaces store updates upgrade workflow",
+           "alerts assets coordination links maintenance mcp pairing presence recovery relay review schema service spaces store "
+           "updates upgrade win_notice workbench workflow",
     "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff",
+    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff test_workbench",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
 ui/index.html
 ui/mark.svg
 ui/panel.js
+ui/sidebar.js
+ui/pairing.js
+ui/settings.js
+ui/workbench.js
+ui/tasks.js
+ui/chat.js
+ui/library.js
+ui/navigation.js
+ui/workspace.css
+ui/dialogs.css
 ui/style.css
 plugins/marketplace.json
 plugins/antigravity/plugin.json
@@ -95,6 +106,9 @@ def source_files():
 
 
 def scan():
+    from core.assets import ASSETS,validate
+    validate()
+    need({"ui/"+name for name in ASSETS.values()}<=set(whitelist()),"面板有资源未列入发布清单")
     need(__version__==VERSION,"运行时与版本文件不符")
     for component in ("codex","antigravity"):
         data=json.loads((SOURCE/"plugins"/component/"plugin.json").read_text("utf8"))
@@ -196,7 +210,8 @@ def main():
     subprocess.run([sys.executable,"-B","-X","utf8","-m","unittest","discover","-q"],cwd=SOURCE,check=True)
     node=shutil.which("node")
     if node:
-        for script in ("panel.js","embed.js"):
+        from core.assets import SCRIPTS
+        for script in [*SCRIPTS,"embed.js"]:
             subprocess.run([node,"--check",str(SOURCE/"ui"/script)],check=True)
     with tempfile.TemporaryDirectory() as folder:
         agy,market=assemble(Path(folder)/"staged",sys.executable)

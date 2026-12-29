@@ -101,7 +101,8 @@ class TransportTest(RoomTest):
                         return out
                     self.assertEqual(request("/api/list",{})[0],401)
                     if not sidecar:
-                        self.assertEqual(request("/api/list",{},{"Origin":"https://unrelated.invalid"})[0],403)
+                        for payload in ({},{"query":"模拟请求"*1200}):
+                            self.assertEqual(request("/api/list",payload,{"Origin":"https://unrelated.invalid"})[0],403)
                         ticket=s.issue()
                         status,auth=request("/exchange",ticket)
                         self.assertEqual(status,200)
@@ -113,6 +114,11 @@ class TransportTest(RoomTest):
                     self.assertEqual(code,200)
                     self.assertNotIn(self.refs["codex"],dumps(data))
                     self.assertIn("activity",data)
+                    code,data=request("/api/roomView",{"room":self.rid,"view":"tasks","epoch":self.epoch},headers)
+                    self.assertEqual(code,200)
+                    self.assertNotIn(self.refs["codex"],dumps(data))
+                    self.assertIn("signature",data)
+                    self.assertNotIn("activity",data)
                 finally:
                     s.shutdown()
                     thread.join(1)

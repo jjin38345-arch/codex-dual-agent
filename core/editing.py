@@ -220,7 +220,8 @@ def apply_config(lib,idx,db,draft):
             s=agenda.spec(t)
             if t["stage"]=="blocked" and not (s.get("match") or {}).get("denied"):
                 continue
-            if s.get("fixed") and not agenda.match(db,s["fixed"],s)["ready"]:
+            if (s.get("fixed") and s.get("fixedBy") not in ("assignment","approval") and
+                    not agenda.match(db,s["fixed"],s)["ready"]):
                 s.pop("fixed",None)
             db.execute("UPDATE tasks SET stage='waiting',spec=? WHERE id=?",(dumps(s),t["id"]))
     resume_steps(db)

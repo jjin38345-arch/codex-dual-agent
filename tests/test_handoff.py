@@ -197,6 +197,34 @@ class HandoffTest(RoomTest):
         self.call(PANEL,"room_control",action="pause")
         self.assertFalse(supplement(self.lib,self.rid))
 
+    def test_approval_keeps_the_seen_owners_through_load_and_model_changes(self):
+        main=self.task("agy","先核对方案",complex=True,action="collaborate",
+                       steps=[step(key="one",preferred="agy",requires=["web"]),
+                              step(key="two",preferred="codex",after=["one"])])
+        a=self.act("agy",main,"opinion",text="第一份意见")
+        a=self.act("codex",a,"opinion",text="第二份意见")
+        a=self.act("agy",a,"propose",text="沿用两步分工",verification="核验",
+                   cost="原预算",risks="无",differences="无")
+        def children():
+            with self.lib.connect(self.rid,False) as db:
+                return {agenda.spec(t)["key"]:t for t in agenda.parts(db,main["id"])}
+        planned=children()
+        self.assertEqual(planned["one"]["owner"],"agy")
+        self.call("codex","room_control",action="profile",web=True)
+        self.call("agy","room_control",action="profile",model="m1",web=True,load=9)
+        self.act(PANEL,a,"approve")
+        first=children()["one"]
+        self.assertEqual(first["owner"],"agy")
+        self.call("agy","room_control",action="profile",model="m2")
+        self.assertRaises(Problem,self.act,"agy",first,"start")
+        self.assertEqual(children()["one"]["stage"],"checking")
+        self.call("agy","room_control",action="profile",model="m2",web=True)
+        t=self.submit(children()["one"])
+        self.call("codex","room_control",action="profile",load=9)
+        t=self.act("codex",t,"assess",text="核对原文",verification="原文")
+        self.act("codex",t,"accept",text="确认",verification="依据")
+        self.assertEqual(children()["two"]["owner"],planned["two"]["owner"])
+
     def test_late_native_ack_after_pause(self):
         from core.delivery import deliver
         from core.history import accept

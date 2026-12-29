@@ -75,6 +75,8 @@ def search(db, args, visibility=None):
                   start + 1, length, *params, limit, offset)
     for item in result:
         item["detail"] = json.loads(item["detail"])
+        if item["kind"]=="decision":
+            item["decisionValid"]=bool(scalar(db,"SELECT valid FROM decisions WHERE id=?",item["detail"].get("id")))
         item["next"] = start + length if item["size"] > start + length else None
     return result
 

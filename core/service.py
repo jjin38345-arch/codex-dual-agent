@@ -198,8 +198,22 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
     from .pairing import matches,registry
     registered = registry(lib,rid)
     if name in ("room_context","room_task","room_report","room_send"):
-        for side in SIDES:
-            sync(lib,rid,side,native=False)
+        # Do not advance an archive cursor for a cross-window, invalid or retired request.
+        with lib.connect(rid,False) as check:
+            current=get(check,"room")
+            peers={p["side"]:p for p in rows(check,"SELECT side,session,ref FROM peers")}
+            supplied=a.get("epoch",current["epoch"])
+            ok=(current["state"]=="active" and matches(registered,current,peers) and
+                type(supplied) is int and supplied==current["epoch"])
+            if not is_panel and ok:
+                if name=="room_context" and a.get("notice"):
+                    ticket=one(check,"SELECT * FROM outbox WHERE id=? AND target=?",a["notice"],actor)
+                    ok=bool(ticket and valid(check,ticket) and ticket["state"] in ("sending","queued","received","uncertain"))
+                else:
+                    ok=secrets.compare_digest(str(a.get("ref","")).encode(),peers[actor]["ref"].encode())
+        if ok:
+            for side in SIDES:
+                sync(lib,rid,side,native=False)
     result = None
     with lib.connect(rid) as db:
         meta = get(db,"room")
@@ -287,7 +301,7 @@ def dispatch(lib, side, name, a, *, host_session=None):
         action = a.get("action","status")
         if action == "panel":
             from .host import open_panel
-            return open_panel(lib)
+            return open_panel(lib,side=side,session=host_session)
         if action == "code":
             return lib.offer(side, host_session or a.get("session"))
         need(action=="status", "请在本机面板配对")
@@ -486,6 +500,20 @@ def configure_roots(lib,rid,a):
 
 
 def panel(lib, name, a):
+    if name in ("workbench","roomRoute","roomView","libraryPage"):
+        from . import workbench
+        if name=="workbench":
+            return workbench.board(lib)
+        if name=="roomRoute":
+            return workbench.route(lib,a)
+        return workbench.project(lib,name,a)
+    if name in ("notificationHistory","notificationOpen","notificationPrefs"):
+        from . import alerts
+        if name=="notificationHistory":
+            return alerts.history(lib)
+        if name=="notificationOpen":
+            return alerts.resolve(lib,a.get("key"))
+        return alerts.preferences(a)
     if name in ("editGet","editPreview","editSave","editCancel"):
         from .editing import edit
         return edit(lib,name,a)

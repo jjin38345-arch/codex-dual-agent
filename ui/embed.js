@@ -77,7 +77,8 @@ window.dualEmbed=(()=>{
     const rejected=r=>r?._meta?.panelError==='expired'||(r?.isError&&/^视图已过期/.test(r.content?.[0]?.text||''));
     if(rejected(reply)){
       await renew(key,manual);
-      if(!['list','snapshot','watch','pairLink','room_search','pairCheck','storage','updates','updateStatus','editGet'].includes(action)){
+      if(!['list','snapshot','watch','pairLink','room_search','pairCheck','storage','updates','updateStatus','editGet',
+           'roomView','roomRoute','workbench','notificationHistory','notificationOpen','libraryPage'].includes(action)){
         throw new Error('已恢复面板连接。刚才的操作没有执行，请核对后再提交。');
       }
       reply=await call(viewKey);

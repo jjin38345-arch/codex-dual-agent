@@ -112,7 +112,7 @@ def normalize(plan):
                     "input":body(part.get("input") or "当前授权资料和前置成果",800),
                     "output":body(part.get("output"),800), "verification":body(part.get("verification"),800),
                     "requires":list(dict.fromkeys(req+requirements(text))), "preferred":prefer,
-                    **({"fixed":part["owner"]} if part.get("owner") else {}),
+                    **({"fixed":part["owner"],"fixedBy":"assignment"} if part.get("owner") else {}),
                     "skills":[body(x,100) for x in part.get("skills",[])[:8]]}
     order=[]
     while len(order)<len(clean):
@@ -218,7 +218,7 @@ def dispatch_ready(db, root, actor):
         if any(detail(db,k)["stage"]!="accepted" for k in s["dependencies"]):
             continue
         fixed=s.get("fixed")
-        if spec(root)["kind"]=="review":
+        if spec(root)["kind"]=="review" and not fixed:
             fixed=opposite(root["lead"])
         c=choose(db,s,fixed)
         s["match"]=c
@@ -326,13 +326,18 @@ def resume(db,actor,a):
 def recheck(db,actor):
     """A profile update can release checks. It can never approve a plan."""
     roots=set()
-    for t in rows(db,"SELECT * FROM tasks WHERE stage='checking'"):
+    for t in rows(db,"SELECT * FROM tasks WHERE parent!='' AND (stage='checking' OR "
+                  "(stage='assigned' AND owner=?))",actor):
         s=spec(t)
         if not auto(t):
             continue
         root=detail(db,t["parent"])
+        if root["stage"]!="running":
+            continue
+        if t["stage"]=="assigned" and match(db,t["owner"],s)["ready"]:
+            continue
         c=choose(db,s,s.get("fixed") or (opposite(root["lead"]) if spec(root)["kind"]=="review" else None))
-        if c["ready"] or c["side"]!=t["owner"] or c["denied"]:
+        if t["stage"]=="assigned" or c["ready"] or c["side"]!=t["owner"] or c["denied"]:
             invalidate(db,t["id"])
             update(db,t["id"],stage="waiting")
             roots.add(t["parent"])
@@ -370,7 +375,7 @@ def handover(db,t,actor,reason,target,*,automatic=False):
     item={"from":t["owner"],"to":target,"automatic":automatic,"reason":reason,"at":now(),
           "progress":prior,"files":versions,"rev":t["rev"]}
     s.setdefault("transfers",[]).append(item)
-    s.update(match=match_info,reason="",fixed=target)
+    s.update(match=match_info,reason="",fixed=target,fixedBy="recovery" if automatic else "assignment")
     invalidate(db,t["id"])
     t=update(db,t["id"],stage="assigned",owner=target,rev=t["rev"]+1,spec=dumps(s))
     return wake(db,t,actor,"handover",reason+"。已撤销旧版文件租约，请核对进度、待解决问题和版本。",[target])
@@ -463,6 +468,13 @@ def act(db,t,actor,a):
              "仅用户可批准当前版本。")
         invalidate(db,tid)
         decide(db,PANEL,tid,"用户已批准方案第 "+str(t["rev"])+" 版")
+        # Preserve the structured assignment actually shown to the user, even when later
+        # dependencies unlock after load or model changes. Permissions still need a fresh check.
+        for child in parts(db,tid):
+            if child["stage"]=="waiting":
+                approved=spec(child)
+                approved.update(fixed=child["owner"],fixedBy="approval")
+                update(db,child["id"],spec=dumps(approved))
         t=update(db,tid,stage="running",rev=t["rev"]+1)
         return dispatch_ready(db,t,actor)
     if action=="decompose":
@@ -555,6 +567,7 @@ def act(db,t,actor,a):
             need(root["stage"]=="running","前置步骤尚未获准。")
             need(a.get("owner") in SIDES,"请选择负责人。")
             s["fixed"]=a["owner"]
+            s["fixedBy"]="assignment"
             s["match"]=choose(db,s,a["owner"])
             return update(db,tid,owner=a["owner"],rev=t["rev"]+1,spec=dumps(s))
         return handover(db,t,actor,body(a.get("text") or "重新分工",3000),a.get("owner"))

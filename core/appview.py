@@ -17,13 +17,15 @@ MIME="text/html;profile=mcp-app"
 
 
 def html():
-    data=(UI/"index.html").read_text("utf8")
-    js=(UI/"embed.js").read_text("utf8") + "\n" + (UI/"panel.js").read_text("utf8")
-    css=(UI/"style.css").read_text("utf8")
+    from .assets import validate, SCRIPTS, STYLES
+    data=validate(UI)
+    js="\n;\n".join((UI/name).read_text("utf8") for name in ["embed.js",*SCRIPTS])
+    for name in ["preload.js",*SCRIPTS]:
+        data=data.replace(f'<script src="/{name}" defer></script>',"")
+    for name in STYLES:
+        data=data.replace(f'<link rel="stylesheet" href="/{name}">',"<style>"+(UI/name).read_text("utf8")+"</style>")
     svg=base64.b64encode((UI/"mark.svg").read_bytes()).decode("ascii")
     return (data.replace('"/mark.svg"','"data:image/svg+xml;base64,'+svg+'"')
-            .replace('<link rel="stylesheet" href="/style.css">','<style>'+css+'</style>')
-            .replace('<script src="/preload.js" defer></script><script src="/panel.js" defer></script>',"")
             .replace('</body>',"<script>"+js.replace("</script>",r"<\/script>")+"</script></body>"))
 
 
@@ -58,7 +60,7 @@ class AppView:
                  "inputSchema":{"type":"object","required":["key","action","args"],"properties":{
                      "key":{"type":"string"},"action":{"type":"string"},"args":{"type":"object"},"visible":{"type":"boolean"}}}}]
 
-    def handle(self,lib,name,args):
+    def handle(self,lib,name,args,*,host_session=None):
         need(self.enabled,"当前宿主未协商 UI 能力")
         if name=="room_center":
             key=token(24)
@@ -81,14 +83,16 @@ class AppView:
         a=args["args"]
         op=args["action"]
         need(isinstance(a,dict),"视图参数无效")
-        if op=="watch":
+        if op=="roomRoute":
+            data={"state":"home"} if self.global_view else panel(lib,op,{"side":self.side,"session":host_session})
+        elif op=="watch":
             # Keep calls short: inactive views are throttled by the host.
             latest=etag(lib,a["room"])
             data={"changed":latest!=a.get("signature"),"removed":latest=="removed"}
         else:
-            sig=etag(lib,a["room"]) if op=="snapshot" else None
+            sig=etag(lib,a["room"]) if op in ("snapshot","roomView") else None
             data=panel(lib,op,a)
-            if op=="snapshot":
+            if op in ("snapshot","roomView"):
                 data.update(signature=sig,relay=pulse(lib),issues={})
         return {"content":[{"type":"text","text":"本机视图已更新。"}],"_meta":{"panel":data}}
 
