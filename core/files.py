@@ -182,6 +182,7 @@ def authorized_task(db,actor,a):
     tid = a.get("task")
     t = detail(db,tid)
     require_rev(t,a)
+    need((t["parent"] or tid) not in get(db,"room").get("pausedTasks",[]),"此任务仍暂停，未授予写入权限。")
     need(t["owner"] == actor and t["stage"] in ("assigned","running"), "任务未授权当前执行方写入")
     from .agenda import auto, spec, choose
     if auto(t):
@@ -196,12 +197,16 @@ def claim(db, folder, actor, a, *, staged=None, reserve=False, compact=False):
     t=authorized_task(db,actor,a)
     tid=t["id"]
     rel, action = relative(a.get("path")), a.get("action","claim")
+    from .capabilities import check_path
+    if action not in ("release","reconcile"):
+        check_path(db,actor,rel)
     meta = get(db,"room")
     dirs = roots(db)
     if a.get("sync"):
         allow(db,opposite(actor),write=True)
         if dirs[opposite(actor)] and dirs[opposite(actor)]!=dirs[actor]:
             check_handoff(meta,rel)
+            check_path(db,opposite(actor),rel)
     p,mirror=lease_paths(db,actor,rel) if staged is None else staged[1]
     entry = one(db, "SELECT * FROM files WHERE path=?", rel)
     active = entry and entry["state"] == "claimed" and entry["expires"] > now()
@@ -325,6 +330,8 @@ def guard_write(db, actor, filenames, cwd, call=""):
             draft_path(base,meta["id"],actor,rel)
         else:
             rel = path.relative_to(base).as_posix()
+        from .capabilities import check_path
+        check_path(db,actor,rel)
         source = checked(base,rel,meta["readonly"])
         locks(source)
         q = one(db,"SELECT f.*,t.stage,t.rev FROM files f JOIN tasks t ON t.id=f.task AND t.owner=f.owner WHERE f.path=?",rel)

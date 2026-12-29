@@ -131,9 +131,9 @@ def model_profile(side, model, effort=None, policy=None, base=None):
                   "write": "unknown", "web": None, "effort": None, "skills": []}
     if effort:
         result["effort"] = str(effort)[:50]
-    if policy:
+    if isinstance(policy,dict) and policy:
         result.update({"write": policy.get("type", "unknown"), "network": policy.get("network_access"),
-                       "roots": [str(p) for p in policy.get("writable_roots", [])][:12]})
+                       "roots": [str(p) for p in (policy.get("writable_roots") or [])][:12]})
     if side == "codex" and model:
         for name in ("cc-switch-model-catalog.json", "models_cache.json", "models_cache.codex_work_desktop.json"):
             try:

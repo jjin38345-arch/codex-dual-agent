@@ -269,7 +269,7 @@ def control(db, actor, a):
             put(db,"hinted:"+side,0)
         from . import agenda
         for t in rows(db,"SELECT * FROM tasks WHERE parent='' AND stage NOT IN ('cancelled','accepted')"):
-            if agenda.auto(t):
+            if agenda.auto(t) and t["id"] not in meta.get("pausedTasks",[]):
                 agenda.resume(db,actor,{"task":t["id"]})
     emit(db,actor,"control",{"mode":"协商模式已设为 " + meta["mode"],"pause":"已暂停协作并撤销旧通知",
         "resume":"已恢复协作，自主任务按最新版本继续","unbind":"已解除配对，历史保留"}[action])

@@ -50,13 +50,15 @@ def routes(db, tasks):
         for tid,side in db.execute("SELECT task,side FROM opinions"):
             votes.setdefault(tid, set()).add(side)
     pending = bool(get(db,"pendingEdit"))
-    paused = get(db,"room")["state"] != "active"
+    meta=get(db,"room")
+    paused=meta["state"]!="active"
     result = {}
     for t in tasks:
         if t["parent"] and t["parent"] not in parents:
             parents[t["parent"]] = scalar(db,"SELECT stage FROM tasks WHERE id=?",t["parent"]) or "gone"
         result[t["id"]] = direction(t, votes.get(t["id"],()), parent=parents.get(t["parent"]),
-                                      pending=pending, paused=paused)
+                                      pending=pending, paused=paused or
+                                      (t["parent"] or t["id"]) in meta.get("pausedTasks",[]))
     return result
 
 
@@ -66,7 +68,8 @@ def available(db, task, actor):
     stage = task["stage"]
     s = json.loads(task["spec"])
     actions = route["action"].split("/") if actor in route["actors"] else []
-    if get(db,"room")["state"]!="active" or stage in FINISHED:
+    if (get(db,"room")["state"]!="active" or stage in FINISHED or
+            (task["parent"] or task["id"]) in get(db,"room").get("pausedTasks",[])):
         return []
     if task["parent"] and scalar(db,"SELECT stage FROM tasks WHERE id=?",task["parent"])!="running":
         return actions

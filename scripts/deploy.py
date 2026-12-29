@@ -238,7 +238,7 @@ class Install:
         if plugin_only:
             old_version=self.old.get("version","")
             compatible=(old_version.split(".")[:2]==VERSION.split(".")[:2] or
-                        (VERSION=="4.4.0" and old_version in ("4.3.7","4.3.8")))
+                        (VERSION in ("4.4.0","4.4.1") and old_version in ("4.3.7","4.3.8")))
             need(compatible and
                  (self.data/"registry.db").is_file() and self.local.is_file(),
                  "仅插件更新要求本机已安装兼容版本并保留原共享库。")

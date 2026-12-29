@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from .base import SIDES, fingerprint, get, now, one, put, rows, scalar
+from .base import SIDES, dumps, fingerprint, get, now, one, put, rows, scalar
 from .files import LEASE
 
 # The host checks roughly every 35 s. Only work in the last half-lease is fresh.
@@ -16,10 +16,12 @@ AGY_WORK = {"read_file", "run_command", "command_status", "view_file", "list_dir
 def running_step(db, side):
     """An orchestration parent is not a second executing step. Never guess among siblings."""
     tasks = rows(db, "SELECT t.id,t.rev FROM tasks t WHERE t.owner=? AND t.stage='running' "
+                 "AND coalesce(nullif(t.parent,''),t.id) NOT IN (SELECT value FROM json_each(?)) "
                  "AND (t.parent='' OR EXISTS(SELECT 1 FROM tasks p WHERE p.id=t.parent AND p.stage='running')) "
                  "AND (t.parent!='' OR NOT coalesce(json_extract(t.spec,'$.auto'),0) "
                  "OR json_extract(t.spec,'$.integrating')) "
-                 "AND NOT EXISTS(SELECT 1 FROM tasks s WHERE s.parent=t.id AND s.stage='running') LIMIT 2", side)
+                 "AND NOT EXISTS(SELECT 1 FROM tasks s WHERE s.parent=t.id AND s.stage='running') LIMIT 2", side,
+                 dumps(get(db,"room").get("pausedTasks",[])))
     return tasks[0] if len(tasks)==1 else None
 
 

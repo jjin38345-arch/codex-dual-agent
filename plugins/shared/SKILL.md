@@ -18,7 +18,8 @@ description: 用户明确要求配对、在已配对聊天中协作或收到有�
 - 派单、接收和复核前调用 room_context，沿用 room、ref、epoch 和 task、rev。缺失地址且明确协作时用空参数验证本聊天绑定，身份缺失时不能断言未配对。room_pair status 的 paired=null 表示未能确认本聊天，先用本轮插件提示中的 room 和 ref 核对。不要从旧消息寻找凭据。仍缺失时提示在协作中心「检测配对 → 一键修复」，不要取消原配对。凭据或版本已变化时，按本轮原聊天新提示用 room_context recover=true 获取当前版本。先核对步骤、进展及文件基线，再继续。不要自动重放旧写入、重建任务、重跑实验或反复试旧凭据。优先看 notices 和 next，已登记不重复建单。仅在信息不足时用 room_task status 或 room_control status。partial 用 page=nextPage 续读，或按 seq、offset 用 room_search 查原文。
 - 由发起方牵头。明确协作且未登记时用 room_task collaborate 提交用户原话 text、constraints 和 verification。指定先看方案或直接执行只影响本次，继续工作用 recover 指定阶段或任务号。多个候选先核对。重复请求沿用 requestId。
 - 用 room_control profile 报告已核实的模型、工具、技能、环境、权限和负载。换模型后重新核实。查看 available 和 next，只有主任务可 decompose，steps 含 key、text、input、output、verification、after。用户指定执行人用 owner，建议人选用 preferred，按需附 skills 和 requires。换步骤执行人用 assign 和 owner，转交主任务牵头用 transfer 和 lead，支援用 room_report support。漏传 rev 时先取该步骤的 status。
-- 用 room_report 推进。先独立调查并提交 opinion，再由牵头方 propose 写明分歧、成本、风险和验收标准。需批准时等待用户确认。方向、预算、权限或范围重大变化时 replan，避免重复申请已有授权。
+- 用 room_report 推进。先独立调查并提交 opinion。提出方案前核对实际步骤分工和权限，必要时 decompose，明确的执行人写入 steps.owner，写入步骤标记 requires=["write"]。propose 写明分歧、成本、风险和验收标准。重大变更用 replan 并保留适用的步骤编号和分工。等待用户批准。
+- 以最新获批方案为准。遇到能力核实时一次如实上报 profile，再按 next 继续。未开始的已批准步骤若仍因分工阻塞，只提示一次任务卡「一键执行」或「恢复并执行」，不要反复要求用户换人、转交牵头或重建任务。不得替用户操作按钮，其他暂停任务保持原状。
 - assigned 后 start。普通进度只在原聊天汇报，插件静默记录。仅关键交接需额外记录时用 progress，support 请求支援，确认阻塞后 block 说明 cause、已有进度及遗留问题。易主即停止旧授权写入。收到新待办时一次合并获取。单端计算、等待和常规进展期间不定时调用 room_context、status 或 progress。自动记录仅作恢复线索，先核对实际成果。独立问题用 room_send question 和新 requestId，回复用 reply 和对应的 replyTo，update 只归档。不轮询、不回声。
 - 执行者 submit 把结论放 text，verification 只放原始依据。对端按 next 独立 assess，再对照结论并 accept 或 rework，附判断和核验依据。deferred 为待独立判断的记录，nextPage 为空时停止续读。明确阻塞时核实外部进程是否已经退出，勿凭等待时长换人或重新执行。最多返工两轮。依赖通过后牵头方整合，单步且范围、成果、证据和版本未变可复用验收，最终一次交付。要求暂停立即 room_control pause。
 

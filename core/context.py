@@ -181,6 +181,14 @@ def briefing(db, actor, a, visibility=None):
     limit=context_budget(restore=restore,page=page,count=len(queue),work=work,task=item)
     remaining=limit-50
     field=read_field(db,view)
+    if item and refresh and not page:
+        main=item["parent"] or item["id"]
+        revision=one(db,"SELECT proposal,stage,text FROM tasks WHERE id=?",main)
+        if (revision and revision["stage"] in ("assigned","running","review","compare")
+                and revision["proposal"] and "\n变更请求 " in revision["text"]):
+            add("当前主任务 "+main+" 的范围已修订。先读 room_task status 中最新批准的 proposal 全文。"
+                "不沿用已替代的要求，不恢复其他任务。",90)
+            add("当前方案 "+view.mask(revision["proposal"]),220)
     def present(r):
         nonlocal remaining
         seq=r["seq"]
@@ -224,14 +232,16 @@ def briefing(db, actor, a, visibility=None):
     if item and refresh:
         if remaining>=100:
             s=view.output(json.loads(item["spec"]))
-            add(f"任务 {focused} v{item['rev']} {item['stage']} 牵头 {item['lead']} 执行 {item['owner']} "+item["text"],205)
+            current_text=item["text"].rsplit("\n变更请求 ",1)[-1]
+            add(f"任务 {focused} v{item['rev']} {item['stage']} 牵头 {item['lead']} 执行 {item['owner']} "+current_text,205)
         else:
             # If higher-priority messages used the whole page, retry the task header next time.
             focus_key=None
         if focus_key:
             parent=one(db,"SELECT * FROM tasks WHERE id=?",item["parent"]) if item["parent"] else item
             ps=json.loads(parent["spec"]) if parent else {}
-            if parent and item["parent"]:
+            revised=parent and "\n变更请求 " in parent["text"] and parent["proposal"]
+            if parent and item["parent"] and not revised:
                 add("主任务 "+parent["text"],160)
             if parent and (restore or ps.get("stageNumber")):
                 phase=ps.get("stageNumber")
@@ -243,9 +253,9 @@ def briefing(db, actor, a, visibility=None):
                         break
             for key,caption in (("constraints","范围"),("verification","验收"),("reason","当前问题"),("evidence","验收证据")):
                 val=s.get(key) or ps.get(key)
-                if val:
+                if val and not (revised and key=="constraints"):
                     add(caption+" "+str(val),170)
-            if parent and parent["proposal"]:
+            if parent and parent["proposal"] and (not revised or parent["stage"]=="approval"):
                 add("方案 "+parent["proposal"],180)
             if item["stage"]=="review" and focused in view.tasks:
                 add("提交 assess 独立判断后再核对执行结论。",75)
@@ -349,9 +359,10 @@ def hint(db, actor, *, reset=False, notice="", model_changed=False, command="", 
         if not latest:
             from .agenda import next_steps
             if not next_steps(db,actor) and not scalar(db,
-                    "SELECT 1 FROM tasks WHERE coalesce(json_extract(spec,'$.auto'),0)=0 AND ("
+                    "SELECT 1 FROM tasks WHERE coalesce(json_extract(spec,'$.auto'),0)=0 AND "
+                    "coalesce(nullif(parent,''),id) NOT IN (SELECT value FROM json_each(?)) AND ("
                     "(stage IN ('assigned','running') AND owner=?) OR (stage='compose' AND lead=?) OR "
-                    "(stage='review' AND owner!=?) OR stage='consult') LIMIT 1",actor,actor,actor):
+                    "(stage='review' AND owner!=?) OR stage='consult') LIMIT 1",dumps(meta.get("pausedTasks",[])),actor,actor,actor):
                 return ""
     # Never put user text, files or peer replies in host instructions.
     key=f"{meta['epoch']}:{latest}:{notice}:{peer['model']}"

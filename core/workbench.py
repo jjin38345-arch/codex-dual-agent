@@ -65,6 +65,7 @@ def classify(db, index):
     """An approval belongs to its step. A hold and an ambiguous receipt share one incident."""
     meta=get(db,"room")
     tasks=rows(db,f"SELECT {HEAD} FROM tasks WHERE stage NOT IN ('accepted','cancelled') ORDER BY updated DESC,id")
+    tasks=[t for t in tasks if (t["parent"] or t["id"]) not in meta.get("pausedTasks",[])]
     active={t["id"]:t for t in tasks}
     roots=[t for t in tasks if not t["parent"]]
     children={}
@@ -73,7 +74,8 @@ def classify(db, index):
             children.setdefault(t["parent"],[]).append(t)
     total=scalar(db,"SELECT count(*) FROM tasks WHERE parent=''")
     overview={"roots":total,"ongoing":len(roots),"focus":None,"issues":[]}
-    selected=roots or rows(db,f"SELECT {HEAD} FROM tasks WHERE parent='' ORDER BY updated DESC,id LIMIT 1")
+    selected=roots or rows(db,f"SELECT {HEAD} FROM tasks WHERE parent='' AND stage IN ('accepted','cancelled') "
+                              "ORDER BY updated DESC,id LIMIT 1")
     if selected:
         parent_ids=dumps([x["id"] for x in selected])
         complete=rows(db,f"SELECT {HEAD} FROM tasks WHERE parent IN (SELECT value FROM json_each(?)) "
@@ -152,6 +154,21 @@ def task_page(db, args):
     tasks=rows(db,"SELECT * FROM tasks WHERE id=? OR (parent=? AND stage!='cancelled') "
                "ORDER BY parent,created,rowid",current,current) if current else []
     routing=routes(db,tasks)
+    from .assignment import resumable_step, observation, preview
+    from .agenda import explain,match,spec
+    meta=get(db,"room")
+    main=next((t for t in tasks if not t["parent"]),None)
+    if main and main["id"] not in meta.get("pausedTasks",[]) and not get(db,"pendingEdit"):
+        needs=[t for t in tasks if t["parent"] and spec(t).get("auto") and
+               t["stage"] in ("blocked","checking","assigned","running","waiting")]
+        observed=observation(db) if any(resumable_step(db,main,t) and "write" in spec(t)["requires"] for t in needs) else None
+        for step in needs:
+            info=preview(db,main,step,observed)
+            if info:
+                info["checked"]=get(db,"assignmentCheck:"+step["id"])==info["stamp"]
+                step["repair"]=info
+            elif step["stage"]!="waiting" or main["stage"]=="approval":
+                step["limits"]={s:explain(match(db,s,spec(step),observed=observed)) for s in SIDES}
     for t in tasks:
         t["direction"]=routing[t["id"]]
         t["handoff"]=one(db,"SELECT seq,at,source,kind,substr(text,1,320) AS text FROM events WHERE task=? AND "

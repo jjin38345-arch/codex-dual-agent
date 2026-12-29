@@ -31,6 +31,8 @@ def parts(db, tid):
 
 
 def requirements(text):
+    text=re.sub(r"(?:严禁|禁止|不得|不能|无需|不允许|不要|零|不)(?:对[^，。；\n]{1,22}?)?"
+                r"(?:写入(?:文件)?|落盘|修改文件|覆盖文件|写回|编辑文件|改代码)","",text)
     found=[]
     for key,pattern in (("vision",r"读图|视觉|看图|截图|识别图|图片分析"),
                         ("web",r"联网检索|在线检索|查网页|网络搜索|网搜|上网查|web search"),
@@ -122,11 +124,12 @@ def normalize(plan):
     return [clean[k] for k in order]
 
 
-def match(db, side, node):
+def match(db, side, node, *, observed=None):
     peer=one(db,"SELECT root,profile,model FROM peers WHERE side=?",side)
     p=json.loads(peer["profile"])
     missing=[]
     denied=[]
+    explanations=[]
     from .access import access
     grant=access(db,side)
     fit=[]
@@ -134,17 +137,15 @@ def match(db, side, node):
     text=node.get("text","")
     if grant=="chat" and re.search(r"读取文件|核验文件|检查文件|查阅文件|读取项目|项目目录|read files?",text,re.I):
         denied.append("项目读取")
-    if grant!="edit" and re.search(r"提交文件|实现改动|编辑文档|编写代码|修改代码|落盘|写入文件|生成文件",text):
+    if "write" not in node["requires"] and grant!="edit" and re.search(r"提交文件|实现改动|编辑文档|编写代码|修改代码|落盘|写入文件|生成文件",text):
         denied.append("项目写入")
     for req in node["requires"]:
         val=p.get(req)
         if req=="write":
-            scope=str(val or "unknown").lower()
-            val=(False if grant!="edit" or not peer["root"] or scope in ("read-only","readonly","none","denied","false") else
-                 True if scope in ("workspace-write","danger-full-access","project","allowed","true","write") else None)
-            if val and p.get("roots"):
-                from pathlib import Path
-                val=any(Path(peer["root"]).is_relative_to(root) for root in p["roots"])
+            from .capabilities import write_access
+            val,note=write_access(db,side,peer["root"],grant,p,observed=observed)
+            if note:
+                explanations.append(note)
         elif req=="environment" and grant=="chat":
             val=False
         elif ":" in req:
@@ -175,8 +176,18 @@ def match(db, side, node):
     if peer["model"]:
         fit.append(peer["model"][:70])
     fit.append("在办 "+str(load))
-    return {"side":side,"score":score,"missing":missing,"denied":denied,"fit":fit,
+    return {"side":side,"score":score,"missing":missing,"denied":denied,"fit":fit,"notes":explanations,
             "ready":not (missing or denied)}
+
+
+def explain(candidate):
+    parts=list(candidate.get("notes",[]))
+    for key,prefix in (("denied","当前不可用"),("missing","待确认")):
+        unmet=[x for x in candidate[key] if not (x=="写入" and candidate.get("notes"))]
+        if unmet:
+            parts.append(prefix+" · "+"、".join(unmet))
+    name="Codex" if candidate["side"]=="codex" else "Antigravity"
+    return name+" "+"。".join(parts) if parts else ""
 
 
 def choose(db, node, only=None):
@@ -208,7 +219,8 @@ def wake(db, t, actor, kind, reason, targets):
 
 def dispatch_ready(db, root, actor):
     root=detail(db,root["id"])
-    if root["stage"]!="running" or get(db,"pendingEdit"):
+    if (root["stage"]!="running" or get(db,"pendingEdit") or
+            root["id"] in get(db,"room").get("pausedTasks",[])):
         return root
     children=parts(db,root["id"])
     for t in children:
@@ -221,9 +233,15 @@ def dispatch_ready(db, root, actor):
         if spec(root)["kind"]=="review" and not fixed:
             fixed=opposite(root["lead"])
         c=choose(db,s,fixed)
+        if c["denied"] and s.get("adaptive"):
+            from .assignment import can_adapt
+            other=opposite(c["side"])
+            if can_adapt(db,root,t,s) and choose(db,s,other)["ready"]:
+                handover(db,t,actor,explain(c),other,automatic=True,planned=True)
+                continue
         s["match"]=c
-        s["reason"]="" if c["ready"] else ("待核实能力 " if not c["denied"] else "当前缺少能力 ")+"、".join(
-            c["missing"]+c["denied"])
+        s["reason"]=explain(c)
+        s["capabilityWait"]=not c["ready"]
         stage="assigned" if c["ready"] else "blocked" if c["denied"] else "checking"
         t=update(db,t["id"],owner=c["side"],stage=stage,spec=dumps(s),rev=t["rev"]+1)
         wake(db,t,actor,"assignment" if c["ready"] else "check",t["text"]+"\n"+s["reason"],
@@ -258,6 +276,11 @@ def begin(db, actor, args, intent=None):
               bool(args.get("complex") or len(goal)>1800 or COMPLEX.search(goal) or BIG.search(goal)))
     consult=bool(consult or args.get("scopeChange"))
     plan=normalize(args["steps"] if "steps" in args else template(goal,kind,lead))
+    if kind=="team" and len(plan)==1 and not plan[0].get("fixed"):
+        from .assignment import intended_owner
+        suggested,_=intended_owner(goal)
+        if suggested:
+            plan[0].update(fixed=suggested,fixedBy="assignment")
     tid="A-"+token(5)
     s={"auto":True,"main":tid,"kind":kind,"mode":mode,"override":bool(intent.get("mode")),
        "verification":body(args.get("verification") or "核对原始目标、全部验收记录、文件版本和遗留问题",1200),
@@ -299,7 +322,9 @@ def phase_number(text):
 def resume(db,actor,a):
     tid=a.get("task")
     if not tid:
-        active=[t for t in rows(db,f"SELECT * FROM tasks WHERE {ACTIVE} AND parent=''") if auto(t)]
+        parked=get(db,"room").get("pausedTasks",[])
+        active=[t for t in rows(db,f"SELECT * FROM tasks WHERE {ACTIVE} AND parent=''")
+                if auto(t) and t["id"] not in parked]
         wanted=phase_number(a.get("text"))
         if wanted is not None:
             active=[t for t in active if phase_number(t["text"])==wanted]
@@ -310,6 +335,7 @@ def resume(db,actor,a):
         t=detail(db,tid)
         root=detail(db,t["parent"]) if t["parent"] else t
         need(auto(root) and root["stage"] not in DONE,"请选择一个未完成的自主任务。")
+    need(root["id"] not in get(db,"room").get("pausedTasks",[]),"此任务单独暂停中。请由用户在面板恢复。")
     put(db,"recover:"+actor,True)
     root=dispatch_ready(db,root,actor)
     for t in [root]+parts(db,root["id"]):
@@ -327,16 +353,22 @@ def recheck(db,actor):
     """A profile update can release checks. It can never approve a plan."""
     roots=set()
     for t in rows(db,"SELECT * FROM tasks WHERE parent!='' AND (stage='checking' OR "
-                  "(stage='assigned' AND owner=?))",actor):
+                  "(stage='assigned' AND owner=?) OR (stage='blocked' AND "
+                  "json_extract(spec,'$.capabilityWait') AND json_extract(spec,'$.adaptive') IS NOT NULL))",actor):
         s=spec(t)
         if not auto(t):
             continue
         root=detail(db,t["parent"])
-        if root["stage"]!="running":
+        if root["stage"]!="running" or root["id"] in get(db,"room").get("pausedTasks",[]):
             continue
         if t["stage"]=="assigned" and match(db,t["owner"],s)["ready"]:
             continue
         c=choose(db,s,s.get("fixed") or (opposite(root["lead"]) if spec(root)["kind"]=="review" else None))
+        if t["stage"]=="blocked":
+            from .assignment import can_adapt
+            if not can_adapt(db,root,t,s) or not (c["ready"] or
+                    c["denied"] and choose(db,s,opposite(t["owner"]))["ready"]):
+                continue
         if t["stage"]=="assigned" or c["ready"] or c["side"]!=t["owner"] or c["denied"]:
             invalidate(db,t["id"])
             update(db,t["id"],stage="waiting")
@@ -352,19 +384,23 @@ def redacted(t,actor):
     return t
 
 
-def handover(db,t,actor,reason,target,*,automatic=False):
+def handover(db,t,actor,reason,target,*,automatic=False,planned=False):
     s=spec(t)
     need(target in SIDES and target!=t["owner"],"请选择另一端。")
-    need(t["parent"] and t["stage"] in ("running","assigned","checking","blocked"),
+    if planned:
+        from .assignment import can_adapt
+        need(automatic and can_adapt(db,detail(db,t["parent"]),t,s),"不能自动调整这一步。")
+    need(t["parent"] and (planned and t["stage"]=="waiting" or
+         t["stage"] in ("running","assigned","checking","blocked")),
          "仅可交接已授权的执行任务。")
-    need(actor==PANEL or not s.get("fixed"),"已指定执行方。请申请支援或由用户调整分工。")
+    need(actor==PANEL or planned or not s.get("fixed"),"已指定执行方。请申请支援或由用户调整分工。")
     need(not get(db,"pendingEdit"),"请先完成正在等待的配置调整。")
     from .coordination import file_problem
     problem=file_problem(db,t,target)
     need(not problem,problem)
     need(not s.get("handoffHold"),"原执行方仍需核对文件或进程，请先恢复原步骤。")
     match_info=choose(db,s,target)
-    need(match_info["ready"],"尚未核实接管方所需的权限或能力。")
+    need(match_info["ready"],explain(match_info))
     versions=rows(db,"SELECT path,version,hash,base,state FROM files WHERE task=? ORDER BY updated DESC LIMIT 20",t["id"])
     prior=rows(db,"SELECT seq,kind,substr(text,1,600) text FROM events WHERE task=? AND "
                "kind IN ('progress','file','blocked','rework','assess','support') ORDER BY seq DESC LIMIT 6",t["id"])
@@ -375,7 +411,8 @@ def handover(db,t,actor,reason,target,*,automatic=False):
     item={"from":t["owner"],"to":target,"automatic":automatic,"reason":reason,"at":now(),
           "progress":prior,"files":versions,"rev":t["rev"]}
     s.setdefault("transfers",[]).append(item)
-    s.update(match=match_info,reason="",fixed=target,fixedBy="recovery" if automatic else "assignment")
+    s.update(match=match_info,reason="",fixed=target,fixedBy="recovery" if automatic else "assignment",
+             capabilityWait=False)
     invalidate(db,t["id"])
     t=update(db,t["id"],stage="assigned",owner=target,rev=t["rev"]+1,spec=dumps(s))
     return wake(db,t,actor,"handover",reason+"。已撤销旧版文件租约，请核对进度、待解决问题和版本。",[target])
@@ -473,10 +510,20 @@ def act(db,t,actor,a):
         for child in parts(db,tid):
             if child["stage"]=="waiting":
                 approved=spec(child)
-                approved.update(fixed=child["owner"],fixedBy="approval")
+                locked=bool(approved.get("fixed") or approved.get("fromProposal"))
+                approved.update(fixed=child["owner"],roleLocked=locked,
+                                fixedBy="assignment" if approved.get("fixedBy")=="assignment" else "approval")
+                if not locked and a.get("adaptive") is True and s["kind"]!="review":
+                    from .recovery import scope
+                    approved["adaptive"]=scope(db)
                 update(db,child["id"],spec=dumps(approved))
         t=update(db,tid,stage="running",rev=t["rev"]+1)
         return dispatch_ready(db,t,actor)
+    if action=="propose":
+        from .assignment import proposal_owners
+        result=manual(db,actor,a)
+        proposal_owners(db,result)
+        return result
     if action=="decompose":
         need(actor in (lead,PANEL) and not t["parent"] and t["stage"] in ("consult","compose","running"),
              "请由牵头方在方案形成或开工前细化。")
@@ -499,6 +546,7 @@ def act(db,t,actor,a):
     if action=="replan":
         need(actor in (lead,t["owner"],PANEL),"只有任务参与方能调整范围。")
         reason=body(a.get("text"),3000)
+        previous=parts(db,root["id"])
         invalidate(db,root["id"])
         freeze_children(db,root["id"],cancel=True)
         db.execute("UPDATE tasks SET rev=rev+1,stage='cancelled' WHERE parent=? AND stage='accepted'",(root["id"],))
@@ -509,7 +557,14 @@ def act(db,t,actor,a):
             old.pop(k,None)
         root=update(db,root["id"],stage="consult",rev=root["rev"]+1,consult=1,proposal="",result="",round=0,
                     text=root["text"]+"\n变更请求 "+reason,spec=dumps(old))
-        build(db,root,normalize(a["steps"] if "steps" in a else template(root["text"],old["kind"],lead)))
+        from .assignment import preserve
+        plan=normalize(a["steps"] if "steps" in a else template(root["text"],old["kind"],lead))
+        if len(plan)==1 and not plan[0].get("fixed") and old["kind"]=="team":
+            from .assignment import intended_owner
+            suggested,_=intended_owner(reason)
+            if suggested:
+                plan[0].update(fixed=suggested,fixedBy="assignment")
+        build(db,root,preserve(plan,previous))
         return wake(db,root,actor,"consult","范围变更，重新独立评估 "+reason,SIDES)
     if action=="transfer":
         need(not t["parent"],"transfer 仅移交主任务牵头。步骤换执行方请用 assign 和 owner，求助用 support。")
@@ -535,6 +590,7 @@ def act(db,t,actor,a):
         kind=a.get("cause","blocked")
         need(kind in REASONS,"等待消息或单纯耗时不能触发接管。")
         s["reason"]=REASONS[kind]+" · "+reason
+        s["capabilityWait"]=False
         dest=opposite(actor)
         from .coordination import risk
         hold=risk(db,t,reason)
@@ -573,6 +629,10 @@ def act(db,t,actor,a):
         return handover(db,t,actor,body(a.get("text") or "重新分工",3000),a.get("owner"))
     if action=="retry":
         need(actor==PANEL and t["stage"] in ("blocked","manual","decision"),"请由用户选择恢复的任务。")
+        from .assignment import capability_wait
+        if capability_wait(t):
+            candidate=choose(db,s,t["owner"])
+            need(candidate["ready"],explain(candidate)+"。请在任务卡选择「一键修复」，无需重复恢复。")
         invalidate(db,tid)
         stage=s.pop("previous","waiting" if t["parent"] else "assigned")
         if s.pop("handoffHold",None):

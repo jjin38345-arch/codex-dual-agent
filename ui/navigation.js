@@ -113,7 +113,7 @@ function header(){
   $('pageTitle').title=room.name;
   const live=room.state==='active',paused=room.state==='paused';
   $('pause').hidden=!(live||paused);
-  const caption=paused?'恢复':'暂停';
+  const caption=paused&&room.tasks?.some(t=>t.repair)?'恢复会话':paused?'恢复':'暂停';
   $('pause').setAttribute('aria-label',caption);$('pause').title=caption;
   $('pause').classList.toggle('resume',paused);
   paint($('pause'),glyph(paused?'play':'pause')+'<span>'+caption+'</span>');
@@ -423,6 +423,10 @@ async function action(op,key){
   if(op==='unbind')return confirmUnpair(key||rid,!!key);
   if(op==='pause'){
     if($('pause').disabled||!room)return;
+    if(room.state==='paused'&&room.tasks?.some(t=>t.repair?.canExecute)){
+      return dialog('恢复整个会话','<p>此操作会恢复会话中原有的任务。只继续当前主任务，请返回任务卡点击「恢复并执行」。</p>',
+        '恢复整个会话',()=>mutate('room_control',{action:'resume'}));
+    }
     $('pause').disabled=true;
     try{await mutate('room_control',{action:room.state==='paused'?'resume':'pause'})}
     finally{$('pause').disabled=false}
@@ -438,24 +442,38 @@ async function action(op,key){
     const d=await api('room_search',{evidence:key});
     return dialog(d.verified?'原件校验通过':'原件不可用或已变更','<p>'+esc(key)+'</p><p class="minor">SHA-256　'+esc(d.hash)+'</p>');
   }
+  if(op==='taskExecute'||op==='taskRepair')return recoverTask(op,key);
   const t=taskById(key);if(!t)return;
+  if(op==='taskReturn')return dialog('恢复此任务','<p>保留当前分工和进度。请先核对上次的外部操作，避免重复运行。</p>',
+    '恢复此任务',()=>mutate('taskReturn',{task:t.id,rev:t.rev,confirm:true}));
   const run=a=>mutate('room_task',{task:t.id,rev:t.rev,action:op,...a});
   if(op==='takeover')return dialog('人工接管','<p>暂停该任务和相关步骤，撤销原写入资格。随时可以交回。</p>','接管任务',run);
   if(op==='retry')return dialog('恢复执行','<p>请核实阻塞已解决或已决定继续返工。</p>','恢复任务',run);
   if(op==='approve'){
     const assigned=room.tasks.filter(s=>s.parent===t.id&&s.stage==='waiting');
     return dialog('批准方案 v'+t.rev,'<p class="preserve">'+esc(t.proposal)+'</p>'+
-      (assigned.length?'<h3>本版执行人</h3>'+assigned.map(s=>taskInfo(names[s.owner],s.text)).join(''):''),
-      '批准这一版',run);
+      (assigned.length?'<h3>本版执行人</h3>'+assigned.map(s=>taskInfo(names[s.owner],s.text)+
+        (s.limits?.[s.owner]?'<p class="limit-note">'+esc(s.limits[s.owner])+'</p>':'')).join('')+
+      '<p class="hint">指定分工保持不变。自主分配的步骤在开工前确认能力不足时，可在原范围内转交另一端一次。范围或预算变化需重新批准。</p>':''),
+      '批准这一版',()=>run({adaptive:true}));
   }
   if(op==='cancel')return dialog('取消任务','<p>'+esc(t.text)+'</p>','取消任务',run);
   if(op==='assign'){
-    dialog('更换执行人',select('新的执行方','owner',sides)+'<p class="hint">旧版本及其写入资格立即失效。</p>','分配',run);
-    $('dialogform').elements.namedItem('owner').value=t.owner==='codex'?'agy':'codex';return;
+    const other=t.owner==='codex'?'agy':'codex';
+    const reason=(t.repair?.options||t.limits)?.[other];
+    if(reason)return dialog('暂时无法交接',taskInfo('当前执行人',names[t.owner])+
+      '<p class="limit-note">'+esc(reason)+'</p><p class="hint">未改变分工。请核对这一步的授权和原聊天环境。</p>'+
+      '<div class="actions">'+(t.repair?btn('taskRepair','一键修复',t.id+'/'+t.repair.stamp,'primary'):'')+
+      btn('permissions','配对与权限')+btn('close','关闭')+'</div>');
+    return dialog('更换执行人',taskInfo('执行人',names[t.owner]+' → '+names[other])+
+      '<p class="hint">仅转交当前步骤。原执行人的写入资格立即失效，牵头方不变。</p>',
+      '交给 '+names[other],()=>run({owner:other}));
   }
   if(op==='transfer'){
-    dialog('转交牵头',select('新的牵头方','lead',sides),'转交',run);
-    $('dialogform').elements.namedItem('lead').value=t.lead==='codex'?'agy':'codex';return;
+    const other=t.lead==='codex'?'agy':'codex';
+    return dialog('转交牵头',taskInfo('牵头方',names[t.lead]+' → '+names[other])+
+      '<p class="hint">只变更协调和汇总结果的人。各步骤的执行人保持不变。</p>',
+      '转交牵头',()=>run({lead:other}));
   }
   if(['accept','rework','replan'].includes(op))return dialog(({accept:'验收通过',rework:'要求修改',replan:'重新协商'})[op],
     area('意见或变更说明','text',op==='accept'?'验收通过':''),'确认',run);

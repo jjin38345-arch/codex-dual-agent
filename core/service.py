@@ -265,6 +265,12 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
                  "已有待应用配置，请先完成当前步骤或撤回草稿")
         if get(db,"pendingEdit") and name=="room_report":
             need(a.get("action")!="start","请等待配置生效后再开始下一步")
+        if mutation and (paused_tasks:=meta.get("pausedTasks")):
+            for tid in (a.get("task"),a.get("parent")):
+                if tid:
+                    main=scalar(db,"SELECT coalesce(nullif(parent,''),id) FROM tasks WHERE id=?",tid)
+                    need(main not in paused_tasks or (name=="room_task" and a.get("action")=="status"),
+                         "该任务单独暂停中，不会随其他任务启动。")
         view = Visibility(db,actor) if name in ("room_search","room_context") else None
         result = route(db,lib.path(rid),actor,name,a,conflicts,view)
         if not is_panel:
@@ -503,6 +509,9 @@ def configure_roots(lib,rid,a):
 
 
 def panel(lib, name, a):
+    if name in ("taskRepair","taskExecute","taskReturn"):
+        from .assignment import manage
+        return manage(lib,name,a)
     if name in ("workbench","roomRoute","roomView","libraryPage"):
         from . import workbench
         if name=="workbench":

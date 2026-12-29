@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import threading
 from contextlib import closing
-from . import adapters, background, volumes
+from . import adapters, background, capabilities, volumes
 from .base import (Problem, dumps, get, need, now, one, put, rows, scalar, scrub, timestamp)
 from .store import emit, current_seq
 
@@ -104,6 +104,7 @@ def scan(db, side, path, profile, *, archive=False, activity=None, samples=None)
         if not is_agy:
             session=scalar(db,"SELECT session FROM peers WHERE side='codex'")
             need(volumes.header(f)==session,"日志会话编号不匹配")
+            project=scalar(db,"SELECT root FROM peers WHERE side='codex'")
         if old and old["offset"] <= path.stat().st_size and marker(f, old["offset"]) == old["mark"]:
             pos, count, last = old["offset"], old["line"], old["last_step"]
             gaps = json.loads(old["gaps"])
@@ -155,6 +156,8 @@ def scan(db, side, path, profile, *, archive=False, activity=None, samples=None)
                     need(row["payload"].get("id", session) == session, "日志会话编号不匹配")
                 if row.get("type") == "turn_context":
                     p = row.get("payload", {})
+                    profile["at"]=capabilities.context_time(row)
+                    profile["workspace"]=capabilities.scope(row,session,project)
                     profile.update({"model": p.get("model"), "policy": p.get("sandbox_policy"),
                                     "effort": p.get("effort")})
                 if activity is not None and row.get("type")=="event_msg":
@@ -229,11 +232,16 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
             api_at = get(db, "api_at", 0)
             coverage=get(db,side+":volumes",{}) or {}
             upgrade = not coverage
+            # Old clients stored only writable_roots and may already be at EOF.
+            migrate=(side=="codex" and not archive and not from_hook and not upgrade and
+                     peer["root"] and not get(db,capabilities.SCOPE) and
+                     "roots" in json.loads(peer["profile"]))
             previous = get(db,"api_signature",[])
         discovered = force or upgrade or now() - last_discovery > 30 or not all(p.is_file() for p in paths)
         if discovered:
             paths = adapters.history_paths(side, peer["session"])
         sig = file_signature(paths)
+        migrated=capabilities.recent(peer["session"],peer["root"],paths) if migrate else None
         use_api = side == "codex" and native and not from_hook and (
             force or not api_at or ((not paths or previous!=sig) and now()-api_at>120))
         def remember():
@@ -241,7 +249,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                 hint.update(paths=paths,signature=sig,root=lib.root,
                             until=now()+28 if discovered else min(now()+28,last_discovery+30))
 
-        if (not force and not upgrade and sig==signature and not use_api and
+        if (not force and not upgrade and not migrated and sig==signature and not use_api and
                 (not discovered or coverage.get("verified")==coverage.get("found")==len(paths))):
             if discovered:
                 with lib.connect(rid) as db:
@@ -325,7 +333,8 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                 db.execute("RELEASE volume")
                 samples.extend(tail)
                 verified+=1
-                profile.update(volume)
+                if side!="codex" or volume.get("at",0)>=profile.get("at",0):
+                    profile.update(volume)
                 if events.get("at",0)>activity.get("at",0):
                     activity=events
                 if idx == 0 or side == "codex":
@@ -338,8 +347,14 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                 if not archive and not upgrade:
                     from .presence import observe
                     observe(db,side,activity["state"],"rollout",activity["at"])
-            if profile.get("model") and not archive and not (upgrade and peer["model"]):
-                prev = json.loads(peer["profile"])
+            if not archive and migrated:
+                capabilities.remember(db,migrated)
+            if (side=="codex" and not archive and profile.get("workspace") and
+                profile["at"]>=(capabilities.current(db) or {}).get("at",0)):
+                capabilities.remember(db,profile["workspace"])
+            if (profile.get("model") and not archive and not (upgrade and peer["model"])
+                    and (side!="codex" or profile.get("at",0)>=(capabilities.current(db) or {}).get("at",0))):
+                prev = json.loads(scalar(db,"SELECT profile FROM peers WHERE side=?",side))
                 info = adapters.model_profile(side, profile["model"], profile.get("effort"), profile.get("policy"), prev)
                 db.execute("UPDATE peers SET profile=?,model=? WHERE side=?",
                            (dumps(info), profile["model"], side))

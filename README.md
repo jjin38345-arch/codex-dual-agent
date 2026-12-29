@@ -4,7 +4,7 @@
   <p><strong>把 Codex 和 Antigravity 的两个聊天配成一组，在任一端发起协作。</strong><br>
   双方自主分工、交叉复核，由发起方在原聊天汇总结果。</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip"><strong>下载 Windows 版 v4.4.0</strong></a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip"><strong>下载 Windows 版 v4.4.1</strong></a> ·
     <a href="#ai-安装">AI 安装</a> ·
     <a href="#怎么用">怎么用</a> ·
     <a href="#已配对但对方没收到消息">收不到消息</a> ·
@@ -54,6 +54,8 @@
 | [资料](docs/GUIDE.md#文件与历史) | 核对当前决定、文件版本和交付清单，筛出尚未交接的文件。 |
 | [智能提醒](docs/GUIDE.md#工作台与提醒) | 在设置中开启 Windows 提醒。需要你决定、异常无法自动恢复或主任务首次通过验收时再提醒。 |
 
+**任务卡住时**，在[任务卡](docs/GUIDE.md#任务卡住时)核对执行人和项目权限。已批准的任务可直接点 **一键执行**，暂停时点 **恢复并执行** 只继续当前主任务。**一键修复** 仅核对，不会启动模型。
+
 ## 安装
 
 需要 Windows、Codex 和 Antigravity 桌面端、可用的 `agy`，以及支持 SQLite FTS5 的 Python 3.10 或更高版本。**只需安装一次，就能配置两端插件。**
@@ -78,7 +80,7 @@
 
 ### 手动安装
 
-1. 下载 [Windows 安装包](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip) 和 [SHA-256 校验文件](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip.sha256)。[校验通过](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+1. 下载 [Windows 安装包](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip) 和 [SHA-256 校验文件](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip.sha256)。[校验通过](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
 2. 重新加载两端插件，在 **Codex 设置 → 钩子 → 双向协作** 审阅钩子。回到 **Antigravity 左侧栏 → 协作中心** 开始配对。
 
 **从旧版升级** 时，先完成进行中的工作和文件交接，再打开 **设置 → 版本与更新** 检查更新。已有配对无需重建。[查看正式版及其他下载](https://github.com/jjin38345-arch/codex-dual-agent/releases/latest)

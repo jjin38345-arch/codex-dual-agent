@@ -4,7 +4,7 @@
   <p><strong>Pair a Codex chat with an Antigravity chat. Start a shared task in either one.</strong><br>
   The agents split the work, review each other’s results and report back where you started.</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip"><strong>Windows v4.4.0</strong></a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip"><strong>Windows v4.4.1</strong></a> ·
     <a href="#installation">Install</a> ·
     <a href="#how-it-works">How it works</a> ·
     <a href="#paired-but-no-reply">Delivery help</a> ·
@@ -53,6 +53,8 @@ Check **等你决定** for pending decisions and **需要核对** for issues tha
 | 资料 · Materials | Check decisions, compare file versions and find files awaiting handoff. |
 | 设置 → 智能提醒 · Notifications | Enable Windows alerts for decisions, issues that need intervention and the first acceptance of a main task. |
 
+If an approved step is blocked by a capability mismatch, use **一键修复** to recheck the assignment without waking either agent. **一键执行** checks and dispatches in one action. For a paused conversation, **恢复并执行** resumes only the selected task. [Details in Chinese](GUIDE.md#任务卡住时)
+
 ## Installation
 
 You’ll need Windows, both desktop apps, a working `agy` command and Python 3.10+ with SQLite FTS5. Run the installer once for both clients.
@@ -70,7 +72,7 @@ Leave hook trust and pairing changes to me. Do not send test messages.
 Report installed versions, tool availability, connection status and any reload steps.
 ```
 
-**To install manually**, download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip) and [SHA-256 file](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip.sha256). [Verify the checksum](GUIDE.md#校验下载), extract the archive and run `Install.cmd`. Reload both plugins and review the Dual Agent hooks in Codex settings.
+**To install manually**, download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip) and [SHA-256 file](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip.sha256). [Verify the checksum](GUIDE.md#校验下载), extract the archive and run `Install.cmd`. Reload both plugins and review the Dual Agent hooks in Codex settings.
 
 **To upgrade**, finish ongoing work and file handoffs first. Open **设置 → 版本与更新** to check for updates. Existing pairs carry over. [All releases](https://github.com/jjin38345-arch/codex-dual-agent/releases)
 

@@ -2,7 +2,7 @@
 // Project summaries come from the same actor/step calculation as model tools.
 const issueLabel={decision:'等你决定',check:'需要核对'};
 let featured='',chooser='',boardRows=[],boardIssues=[],boardQuery='';
-const focusOrder={approval:0,decision:0,blocked:1,review:2,compare:2,assigned:3,running:3,accepted:7};
+const focusOrder={approval:0,decision:0,blocked:1,checking:2,review:2,compare:2,assigned:3,running:3,accepted:7};
 const stageText={consult:'双方协商',compose:'汇总方案',approval:'等你决定',decision:'等你决定',
   review:'独立复核',compare:'核对结论',checking:'核实能力',assigned:'待接手',running:'执行中',
   blocked:'遇到阻塞',manual:'你已接管',waiting:'待前置',accepted:'已完成',cancelled:'已取消',paused:'已暂停',
@@ -34,7 +34,7 @@ function issueWords(issue){
   return ({
     approval:['确认本轮分工','双方已提交方案，等你确认后开始。','查看分工'],
     decision:['确认下一步','两轮修订后仍有分歧，请对照复核意见再决定。','查看分歧'],
-    blocked:['步骤遇到阻塞','执行方需要核对授权、文件或运行状态，暂未自动接管。','查看步骤'],
+    blocked:['步骤遇到阻塞','查看执行条件和可用的处理方式。','查看步骤'],
     uncertain:['尚未确认送达',peer+' 尚未确认收件。待办已保留，插件不会自动重发。','核对投递'],
     hold:['待办尚未发送','请核对 '+peer+' 的消息通道，原任务和进度均已保留。','查看原因'],
     identity:['聊天身份有变化','请先核对当前配对，插件已停止向不匹配的聊天投递。','检测配对'],
