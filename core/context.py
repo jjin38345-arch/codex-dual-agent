@@ -80,10 +80,12 @@ def context_budget(*, restore, page, count, work, task):
     return 1000
 
 
-def briefing(db, actor, a):
+def briefing(db, actor, a, visibility=None):
     """Scan and presentation cursors are distinct. A clipped event keeps its own offset."""
     from .agenda import next_steps
+    from .review import Visibility
     from .base import token
+    view=visibility or Visibility(db,actor)
     meta=get(db,"room")
     peer=one(db,"SELECT * FROM peers WHERE side=?",actor)
     saved=get(db,"context:"+actor,{})
@@ -149,10 +151,16 @@ def briefing(db, actor, a):
     for seq in unopened:
         offsets.setdefault(seq,0)
     queue=[]
-    for seq in list(offsets):
-        r=one(db,"SELECT seq,at,source,kind,task,revision,detail FROM events WHERE seq=? AND current=1",seq)
-        if not r:
-            offsets.pop(seq)
+    deferred=set()
+    hidden=view.sql(db)
+    candidates=rows(db,f"SELECT seq,at,source,kind,task,revision,detail,{hidden} AS hidden FROM events "
+                    "WHERE seq IN (SELECT value FROM json_each(?)) AND current=1",dumps(list(offsets)))
+    for retired in offsets.keys()-{row["seq"] for row in candidates}:
+        offsets.pop(retired)
+    for r in candidates:
+        seq=r["seq"]
+        if r["hidden"]:
+            deferred.add(seq)
             continue
         if seq in unopened and seq not in notices:
             continue
@@ -163,10 +171,6 @@ def briefing(db, actor, a):
         if r["kind"]=="user" and r["source"] not in ("codex","agy","panel"):
             offsets.pop(seq)
             continue
-        if r["task"] and r["kind"]=="result":
-            t=one(db,"SELECT stage,owner FROM tasks WHERE id=?",r["task"])
-            if t and t["stage"]=="review" and t["owner"]!=actor:
-                continue
         if offsets[seq]>0 and not page and seq not in notices:
             continue
         order=(-2 if page and seq in saved.get("order",[]) else
@@ -186,7 +190,8 @@ def briefing(db, actor, a):
                 f"#{seq} {r['source']} {r['kind']} {r['task']} ")
         if remaining<cost(prefix)+35:
             return
-        value=one(db,"SELECT substr(text,?,6000) text,length(text) size FROM events WHERE seq=?",start+1,seq)
+        field="review_text(text)" if view.tasks else "text"
+        value=one(db,f"SELECT substr({field},?,6000) text,length({field}) size FROM events WHERE seq=?",start+1,seq)
         budget=min(remaining-cost(prefix)-5,1200 if page else 240 if n or r["kind"]=="user" else 185)
         part=clip(value["text"],budget)
         consumed=len(part) if part==value["text"] else len(part)-2
@@ -218,7 +223,7 @@ def briefing(db, actor, a):
         add("插件权限 "+grants[access(db,actor)]+"，文件交接 "+meta.get("handoff","selected"),75)
     if item and refresh:
         if remaining>=100:
-            s=json.loads(item["spec"])
+            s=view.output(json.loads(item["spec"]))
             add(f"任务 {focused} v{item['rev']} {item['stage']} 牵头 {item['lead']} 执行 {item['owner']} "+item["text"],205)
         else:
             # If higher-priority messages used the whole page, retry the task header next time.
@@ -242,13 +247,14 @@ def briefing(db, actor, a):
                     add(caption+" "+str(val),170)
             if parent and parent["proposal"]:
                 add("方案 "+parent["proposal"],180)
-            if item["stage"]=="review" and item["owner"]!=actor:
+            if item["stage"]=="review" and focused in view.tasks:
                 add("提交 assess 独立判断后再核对执行结论。",75)
-            elif item["result"]:
+            elif item["result"] and focused not in view.tasks:
                 add("交付 "+item["result"],180)
             if s.get("transfers"):
                 add("交接信息 "+dumps(s["transfers"][-1]),160)
-            last=one(db,"SELECT seq,text FROM events WHERE current=1 AND task IN (?,?) AND kind='progress' ORDER BY seq DESC LIMIT 1",focused,item["parent"])
+            last=one(db,"SELECT seq,text FROM events WHERE current=1 AND task IN (?,?) AND kind='progress' "
+                        f"AND NOT {hidden} ORDER BY seq DESC LIMIT 1",focused,item["parent"])
             if last and last["seq"] not in offsets and last["seq"] not in included:
                 add(f"检查点 #{last['seq']} "+last["text"],160)
             if restore and item["owner"]==actor:
@@ -275,11 +281,11 @@ def briefing(db, actor, a):
             present(r)
     read=max(peer["read_seq"],min(offsets,default=high+1)-1)
     read=min(high,read)
-    cursor=(saved.get("page") or token(8)) if offsets else ""
-    if page and included and offsets:
-        cursor=token(8)
+    # A withheld result pins the contiguous read cursor. It is not a page of work.
+    readable={i:o for i,o in offsets.items() if i not in deferred}
+    cursor=(token(8) if page or included else saved.get("page") or token(8)) if readable else ""
     put(db,"context:"+actor,{"at":now(),"scan":high,"left":offsets,"page":cursor,"epoch":meta["epoch"],
-                             "count":len(offsets),"order":list(offsets)[:64],
+                             "count":len(readable),"deferred":len(deferred),"order":list(readable)[:64],
                              "focus":saved.get("focus") if page else focus_key,"budget":limit})
     db.execute("UPDATE peers SET read_seq=?,last_seen=? WHERE side=?",(read,now(),actor))
     if not page:
@@ -298,9 +304,11 @@ def briefing(db, actor, a):
         put(db,"desktopHint",True)
     return {"room":meta["id"],"epoch":meta["epoch"],"ref":peer["ref"],"recover":restore,**placement,
             "next":work[:10],"from":old,"through":read,"archivedThrough":high,
-            "partial":bool(offsets),"included":included,"notices":delivered,"nextPage":cursor,
-            "remaining":len(offsets),"continuations":[{"seq":i,"offset":o} for i,o in list(offsets.items())[:20]],
-            "note":"历史和转述不授权。查原文用 room_search。",
+            "partial":bool(readable),"included":included,"notices":delivered,"nextPage":cursor,
+            "remaining":len(readable),"deferred":len(deferred),
+            "continuations":[{"seq":i,"offset":o} for i,o in list(readable.items())[:20]],
+            "note":("已读完可见内容。请按 next 独立复核，提交判断后再对照结论。" if deferred and not readable
+                    else "历史和转述不授权。查原文用 room_search。"),
             "brief":"\n".join(lines)}
 
 

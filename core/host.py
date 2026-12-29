@@ -365,6 +365,13 @@ def pump(server):
                             problems.pop(side,None)
                         except Exception as ex:
                             problems[side] = "待读取：" + type(ex).__name__
+                    if not OFFLINE and tick%10==0:
+                        from .recovery import supplement
+                        try:
+                            supplement(lib,rid)
+                            problems.pop("handoff",None)
+                        except (OSError,ValueError):
+                            problems["handoff"]="交接暂时无法核实，保留原待办"
                     if tick%30==0 and rid not in renewals:
                         from .batches import due as lease_due
                         try:

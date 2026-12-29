@@ -86,11 +86,13 @@ def refresh_cue(db,side,session,call):
     if (not peer or peer["session"]!=session or meta["state"]!="active" or get(db,"solo:"+side)
             or args.get("notice") or args.get("room") not in (None,"",meta["id"])):
         return ""
-    if name=="room_pair" and args.get("action","status")!="status":
+    if (args.get("page") or args.get("session",session)!=session or
+            name=="room_pair" and args.get("action","status")!="status"):
         return ""
     stale=(args.get("epoch") is not None and args["epoch"]!=meta["epoch"]) or (
            args.get("ref") and args["ref"]!=peer["ref"])
-    missing=not args.get("ref") and (get(db,"recover:"+side) or next_notice(db,side))
+    missing=not args.get("ref") and (get(db,"recover:"+side) or next_notice(db,side)
+            or side=="codex" and name in ("room_pair","room_context"))
     if not (stale or missing):
         return ""
     latest=next_notice(db,side)

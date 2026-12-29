@@ -22,7 +22,7 @@ NAMES = {
 "room_search":("检索可见历史，按 seq、offset 读原文。",DEFAULTS+
                " query task seq offset length limit after before from to source kind versions origin evidence",""),
 "room_send":("对端消息。update 静默，question 提问，reply 用 replyTo。",MUT+" to text reason task rev replyTo",""),
-"room_task":("协作建单用 collaborate，recover 恢复，steps 拆解。",
+"room_task":("collaborate 建单，decompose 拆步骤。assign 换执行方，transfer 转主任务牵头。",
              TASK+" lead owner parent goal constraints verification cost complex scopeChange steps",
              "collaborate recover decompose create status start assign transfer cancel retry replan"),
 "room_claim":("相对路径，批量用 batch 和 items。后台按活动续期，勿定时 renew。",
@@ -63,6 +63,7 @@ def tools():
             if key=="steps":
                 fieldspec={k:{"type":"string"} for k in ("key","text","output","input","verification","preferred")}
                 fieldspec["preferred"]["enum"]=["codex","agy"]
+                fieldspec["owner"]=fieldspec["preferred"]
                 fieldspec.update({k:{"type":"array","items":{"type":"string"}} for k in ("after","requires","skills")})
                 entry["items"]={"type":"object","properties":fieldspec,"additionalProperties":False,
                                 "required":["key","text","output","verification","after"]}

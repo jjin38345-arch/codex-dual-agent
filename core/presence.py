@@ -47,7 +47,7 @@ def explicit_activity(info,side,uid):
         if isinstance(state,dict):
             state=state.get("type") or state.get("state")
         running=info.get("isRunning",info.get("is_running"))
-        if type(running) is bool:
+        if type(running) is bool and str(state).lower() not in ("waiting_for_user","waiting_for_approval"):
             # Contradictory evidence must never open the idle delivery gate.
             if not running and str(state).lower() in ("active","running","busy"):
                 return "unknown"
@@ -59,7 +59,9 @@ def explicit_activity(info,side,uid):
     state=str(state).lower()
     if state in ("active","running","busy"):
         return "busy"
-    if state in ("idle","completed","done","waiting_for_user"):
+    if state in ("waiting_for_user","waiting_for_approval"):
+        return "user"
+    if state in ("idle","completed","done"):
         return "idle"
     return "unknown"
 
@@ -129,7 +131,7 @@ def probe(lib,rid,side):
                       "AND (task='' OR EXISTS (SELECT 1 FROM tasks t WHERE t.id=o.task AND t.rev=o.rev))",side,epoch,seq):
             put(db,"probeResult:"+side,{})
             return
-        if state in ("busy","idle"):
+        if state in ("busy","idle","user"):
             observe(db,side,state,"host",start)
         # A fresher hook or log always wins. No backdating an idle signal.
         record.update(result=state,next=now()+(6 if n==1 else 12))

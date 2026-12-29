@@ -43,7 +43,9 @@ def send(db, actor, a):
     if tid:
         task = detail(db,tid)
         rev = task["rev"]
-        need(actor == PANEL or a.get("rev") == rev, "任务版本已更新")
+        if actor != PANEL or "rev" in a:
+            from .workflow import require_rev
+            require_rev(task,a)
     reason = a.get("reason") or ("request" if actor == PANEL else "update")
     need(reason in ("request","update","question","reply","review","blocked"), "消息类型无效")
     wake = reason != "update"
@@ -102,13 +104,13 @@ def profile(db, side, a):
     return info
 
 
-def route(db, folder, actor, name, a, conflicts=()):
+def route(db, folder, actor, name, a, conflicts=(), visibility=None):
     if name == "room_context":
-        return briefing(db, actor, a)
+        return briefing(db, actor, a, visibility)
     if name == "room_search":
         if a.get("evidence"):
             return evidence_info(db, a["evidence"])
-        return {"events":search(db,a)}
+        return {"events":search(db,a,visibility)}
     if name == "room_send":
         return send(db,actor,a)
     if name in ("room_task","room_report"):
@@ -118,6 +120,8 @@ def route(db, folder, actor, name, a, conflicts=()):
         result=task_action(db,actor,a)
         if actor in SIDES and result.get("spec"):
             from .agenda import auto,next_steps
+            from .coordination import available
+            result={**result,"available":available(db,result,actor)}
             if auto(result):
                 return {**result,"next":next_steps(db,actor,result["id"])[:10]}
         return result
@@ -191,12 +195,17 @@ def operate(lib,rid,actor,name,a):
 def execute_op(lib, rid, actor, name, a, conflicts=()):
     need(actor in (*SIDES,PANEL), "未知来源")
     is_panel = actor == PANEL
+    from .pairing import matches,registry
+    registered = registry(lib,rid)
     if name in ("room_context","room_task","room_report","room_send"):
         for side in SIDES:
             sync(lib,rid,side,native=False)
     result = None
     with lib.connect(rid) as db:
         meta = get(db,"room")
+        if meta["state"]=="active" or not is_panel:
+            peers={p["side"]:p for p in rows(db,"SELECT side,session FROM peers")}
+            need(matches(registered,meta,peers),"当前聊天与原配对登记不一致，请在协作中心核对。")
         if not is_panel:
             peer = one(db,"SELECT * FROM peers WHERE side=?",actor)
             if name == "room_context" and a.get("notice"):
@@ -222,8 +231,9 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
              or (recovery and meta["state"]=="paused"), "会话已暂停或解绑")
         mutation = not readonly and name!="room_context"
         if mutation:
-            need(a.get("epoch")==meta["epoch"], "配对版本已变化，刷新后继续")
+            need(type(a.get("epoch")) is int and a["epoch"]==meta["epoch"], "配对版本已变化，刷新后继续")
         request = a.get("requestId")
+        from .review import Visibility
         key = None
         if mutation and request:
             key = actor + "/" + body(request,120)
@@ -231,7 +241,7 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
             cached = one(db,"SELECT * FROM requests WHERE id=?",key)
             if cached:
                 need(sig == cached["digest"],"同一请求编号不能改变内容")
-                return json.loads(cached["value"])
+                return Visibility(db,actor).output(json.loads(cached["value"]))
         if get(db,"pendingEdit") and name=="room_control":
             need(a.get("action") not in ("unbind","mode"),"已有待应用的配置，请先撤回编辑。")
         if get(db,"pendingEdit") and name=="room_task":
@@ -239,8 +249,11 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
                  "已有待应用配置，请先完成当前步骤或撤回草稿")
         if get(db,"pendingEdit") and name=="room_report":
             need(a.get("action")!="start","请等待配置生效后再开始下一步")
-        result = route(db,lib.path(rid),actor,name,a,conflicts)
+        view = Visibility(db,actor) if name in ("room_search","room_context") else None
+        result = route(db,lib.path(rid),actor,name,a,conflicts,view)
         if not is_panel:
+            if name != "room_claim":
+                result = (view or Visibility(db,actor)).output(result)
             from .background import bind
             if name in ("room_task","room_report") and a.get("action")=="start":
                 bind(db,actor,a["task"])

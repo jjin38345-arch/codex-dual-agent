@@ -77,6 +77,8 @@ def approved_once(db,side,oid):
 
 
 def ready(db,side, *, sending=None,candidate=None):
+    if get(db,"solo:"+side,False) or get(db,"pendingEdit"):
+        return False
     state,since=activity(db,side)
     probe=get(db,"probeResult:"+side,{})
     if probe.get("epoch")==get(db,"room")["epoch"] and probe.get("result")=="mismatch":
@@ -137,7 +139,8 @@ def take(lib, rid, side):
             return
         if row["reason"]!="smoke" and not ready(db,side,candidate=row["id"]):
             state,_=activity(db,side)
-            info={"unknown":"状态待核实，未发送","busy":"忙时静默合并"}.get(state,"已合并，等待空闲或当前回执")
+            info={"unknown":"状态待核实，未发送","busy":"忙时静默合并",
+                  "user":"原聊天等待用户确认，未发送"}.get(state,"已合并，等待空闲或当前回执")
             probe=get(db,"probeResult:"+side,{})
             if state=="unknown" and probe.get("epoch")==row["epoch"] and probe.get("seq")==row["seq"]:
                 if probe.get("result")=="mismatch":
@@ -168,9 +171,14 @@ def deliver(lib, rid, side, *, sidecar=False, send=send_native, alive=None):
     if verified:
         started=now()
         status,project=relay.preflight(row["route"])
+    from .pairing import matches,registry
+    index=registry(lib,rid)
     with lib.connect(rid) as db:
         if not valid(db,row) or scalar(db,"SELECT state FROM outbox WHERE id=?",row["id"])!="sending":
             return
+        peers={p["side"]:p for p in rows(db,"SELECT side,session FROM peers")}
+        if not matches(index,get(db,"room"),peers) or row["session"]!=peers[side]["session"]:
+            return relay.defer(db,row,"mismatch")
         if alive and not alive():
             db.execute("UPDATE outbox SET state='waiting',tries=max(0,tries-1),updated=?,"
                        "detail='宿主已切换，等待新连接' WHERE id=?",(now(),row["id"]))
@@ -201,9 +209,12 @@ def deliver(lib, rid, side, *, sidecar=False, send=send_native, alive=None):
         changed = db.execute("UPDATE outbox SET state=?,detail=?,updated=?,after=? "
                              "WHERE id=? AND state='sending'",
                              (state, detail, now(), now()+min(60, 2**min(row["tries"]+1, 6)), row["id"]))
-        if changed.rowcount and valid(db,row) and row["reason"]=="smoke" and target_failed_resume(side,state,detail):
+        if not changed.rowcount or not valid(db,row):
+            return {"id":row["id"],"state":scalar(db,"SELECT state FROM outbox WHERE id=?",row["id"]) or "expired",
+                    "detail":"回执已被当前记录取代"}
+        if row["reason"]=="smoke" and target_failed_resume(side,state,detail):
             schedule_resume(db,row)
-        if changed.rowcount and valid(db, row) and (state != "waiting" or row["tries"] == 0):
+        if state != "waiting" or row["tries"] == 0:
             emit(db, "bridge", "delivery", detail, task=row["task"],
                  detail={"id":row["id"],"target":side,"state":state})
     return {"id": row["id"], "state": state, "detail": detail}

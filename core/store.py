@@ -40,9 +40,11 @@ def current_seq(db):
     return scalar(db, "SELECT coalesce(max(seq),0) FROM events")
 
 
-def search(db, args):
+def search(db, args, visibility=None):
     query = str(args.get("query") or "").strip()[:500]
     terms, params = [], []
+    if visibility and visibility.tasks:
+        terms.append("NOT "+visibility.sql(db))
     if args.get("conversation"):
         terms.append("kind NOT IN ('claim','file','receipt','delivery')")
     if not args.get("versions"):
@@ -67,7 +69,8 @@ def search(db, args):
     offset = max(0, int(args.get("pageOffset") or 0))
     start = max(0, int(args.get("offset") or 0))
     length = min(max(100, int(args.get("length") or (8000 if args.get("seq") else 500))), 32000)
-    fields = "seq,at,source,kind,task,origin,revision,current,detail,length(text) AS size,substr(text,?,?) AS text"
+    value = "review_text(text)" if visibility and visibility.tasks else "text"
+    fields = f"seq,at,source,kind,task,origin,revision,current,detail,length({value}) AS size,substr({value},?,?) AS text"
     result = rows(db, f"SELECT {fields} FROM events{where} ORDER BY {order} LIMIT ? OFFSET ?",
                   start + 1, length, *params, limit, offset)
     for item in result:

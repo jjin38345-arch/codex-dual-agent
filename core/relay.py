@@ -21,6 +21,7 @@ DIAG={
     "format":"宿主未返回可核实的聊天身份，请核对原聊天。",
     "unsupported":"当前客户端不支持此消息命令，请检查版本。",
     "busy":"宿主表示聊天仍在工作，请等当前步骤结束。",
+    "user":"原聊天正在等待用户确认，请先处理原聊天中的请求。",
     "limit":"宿主限制了请求频率或用量，请稍后核对。",
     "failed":"宿主命令失败，未提供可识别的原因。",
     "verified":"已核对目标聊天和消息接口。"
@@ -118,8 +119,9 @@ def preflight(rec,*,execute=None):
         if project and project!=pid:
             return ("mismatch" if pid else "project"),""
         from .presence import explicit_activity
-        if explicit_activity(info,"agy",session)=="busy":
-            return "busy",""
+        activity=explicit_activity(info,"agy",session)
+        if activity in ("busy","user"):
+            return activity,""
         return "verified",pid
     except subprocess.TimeoutExpired:
         return "timeout",""

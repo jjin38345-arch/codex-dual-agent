@@ -22,7 +22,8 @@ def detail(db, tid):
 
 
 def require_rev(task, args):
-    need(args.get("rev") == task["rev"], "任务版本已变化，请刷新后操作")
+    need(type(args.get("rev")) is int, "缺少有效 rev。请先用 room_task status 获取当前步骤版本。")
+    need(args["rev"] == task["rev"], "任务版本已变化，请核对 room_task status 中的负责人、阶段和版本，勿重放旧操作。")
 
 
 def update(db, tid, **fields):
@@ -33,10 +34,12 @@ def update(db, tid, **fields):
 
 
 def notify(db, t, actor, targets, kind, text, *, wake=True):
-    seq = emit(db, actor, kind, text, task=t["id"], detail={"rev": t["rev"], "stage": t["stage"]})
-    for side in set(targets) - {actor}:
-        if wake and side in SIDES:
-            enqueue(db, side, seq, kind, task=t["id"], rev=t["rev"])
+    from .recovery import intent
+    recipients=(set(targets) & set(SIDES)) - {actor} if wake else set()
+    seq = emit(db, actor, kind, text, task=t["id"], detail={"rev": t["rev"], "stage": t["stage"],
+               **intent(db,kind,recipients)})
+    for side in recipients:
+        enqueue(db, side, seq, kind, task=t["id"], rev=t["rev"])
     return t
 
 
