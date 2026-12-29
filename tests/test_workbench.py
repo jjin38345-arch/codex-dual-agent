@@ -2,6 +2,46 @@ from .support import *
 
 
 class Workbench(RoomTest):
+    def test_sidecar_palette_does_not_share_host_variable_names(self):
+        import re
+        from core.assets import STYLES,UI
+        css="\n".join((UI/file).read_text("utf8") for file in STYLES)
+        names=set(re.findall(r"(--[\w-]+)\s*:",css))
+        values=set(re.findall(r"var\((--[\w-]+)",css))
+        self.assertTrue(values<=names,values-names)
+        # Only these two SVG-local properties are set directly on the hero card.
+        for name in (names|values)-{"--stamp-top","--stamp-bottom"}:
+            self.assertTrue(name.startswith("--cda-"),name)
+        for declaration in re.findall(r":root[^{]*\{([^}]*)\}",css):
+            self.assertNotIn("--stamp-",declaration)
+        self.assertIn("--cda-muted",values)
+
+    def test_text_and_controls_contrast_in_both_palettes(self):
+        import re
+        from core.assets import UI
+        source=(UI/"style.css").read_text("utf8")
+        def lum(hex_value):
+            digits=hex_value.lstrip("#")
+            if len(digits)==3:
+                digits="".join(c*2 for c in digits)
+            def linear(c):
+                c/=255
+                return c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4
+            return sum(weight*linear(value) for weight,value in
+                       zip((.2126,.7152,.0722),bytes.fromhex(digits)))
+        palettes=re.findall(r":root[^{]*\{([^}]*)\}",source)[:2]
+        self.assertEqual(len(palettes),2)
+        for declaration in palettes:
+            palette=dict(re.findall(r"--cda-([\w-]+):\s*(#[a-f0-9]+)",declaration))
+            palette["white"]="#fff"
+            for fg,backgrounds in (("muted","page bg tint chip wash rail"),("faint","field tint"),
+                                   ("text","page bg tint"),("ink","page bg"),("blue","page bg wash"),
+                                   ("white","button button-hover"),("green","mint bg"),("amber","warn bg"),
+                                   ("purple","lilac bg"),("del","delwash bg")):
+                for bg in backgrounds.split():
+                    low,high=sorted([lum(palette[fg]),lum(palette[bg])])
+                    self.assertGreaterEqual((high+.05)/(low+.05),4.5,(fg,bg,palette[fg],palette[bg]))
+
     def test_same_home_summary_is_not_resent_and_no_identity_in_offline_room(self):
         first=panel(self.lib,"workbench",{})
         self.assertEqual(panel(self.lib,"workbench",{"ifMatch":first["signature"]}),{"unchanged":True})
