@@ -24,10 +24,10 @@ ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gita
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
     "core":"__init__ __main__ access background batches adapters appview backups base context creation native desktop agenda intent delivery doctor editing files history hooks host lifecycle "
-           "alerts assets coordination links maintenance mcp pairing presence recovery relay review schema service spaces store "
-           "updates upgrade win_notice workbench workflow",
-    "scripts":"assemble check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff test_workbench",
+           "alerts assets coordination generated links maintenance mcp pairing presence recovery relay review schema service spaces store "
+           "updates upgrade volumes win_notice workbench workflow",
+    "scripts":"assemble benchmark check_pair deploy release verify_host",
+    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff test_workbench test_volumes test_generated",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js
@@ -68,6 +68,11 @@ docs/images/workflow-en.png
 docs/images/workflow-mobile.png
 docs/images/workflow-mobile-en.png
 docs/images/pair-controls.png
+docs/images/notice.png
+docs/images/pending.png
+docs/images/pending-files.png
+docs/images/qa.png
+docs/images/step-dark.png
 docs/images/silent-pair.png
 docs/images/confirm-idle.png
 docs/images/confirm-idle-mobile.png
@@ -188,7 +193,7 @@ def build():
     with zipfile.ZipFile(source) as z,zipfile.ZipFile(windows,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as release:
         for item in z.infolist():
             rel=item.filename.split("/",1)[1]
-            if rel.startswith("tests/") or rel in (".gitignore",".gitattributes","scripts/release.py","scripts/publish.ps1"):
+            if rel.startswith("tests/") or rel in (".gitignore",".gitattributes","scripts/release.py","scripts/benchmark.py","scripts/publish.ps1"):
                 continue
             release.writestr(item,z.read(item),compresslevel=9)
     prompt=target/"Dual-Agent-AI-Install.txt"

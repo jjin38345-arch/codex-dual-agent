@@ -1,2 +1,2 @@
 """Local, user-paired collaboration for Codex and Antigravity."""
-__version__ = "4.3.8"
+__version__ = "4.4.0"

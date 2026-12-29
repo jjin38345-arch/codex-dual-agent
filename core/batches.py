@@ -1,5 +1,6 @@
 """Bounded file operations. The lease and file checks are shared with the single-file API."""
 from pathlib import Path
+import json
 import sqlite3
 
 from .access import allow, access
@@ -40,6 +41,13 @@ def guarded_paths(db,items):
 
 
 def run(db,folder,actor,args,blocked=()):
+    if args.get("action") in ("stage","publish"):
+        from .generated import handoff
+        return handoff(db,folder,actor,args,blocked)
+    if args.get("action")=="preflight":
+        from .files import authorized_task
+        authorized_task(db,actor,args)
+        return preflight(db,args["task"],args.get("offset",0))
     items=entries(args)
     batch=args.get("action")=="batch"
     results=[]
@@ -53,7 +61,7 @@ def run(db,folder,actor,args,blocked=()):
                 p=checked(roots(db)[actor],path)
                 result={"path":path,"hash":digest(p),"entry":one(db,"SELECT * FROM files WHERE path=?",path)}
             else:
-                result=claim(db,folder,actor,item)
+                result=claim(db,folder,actor,item,compact=batch)
             if not batch:
                 db.execute("RELEASE file_op")
                 if item["action"] in ("claim","renew"):
@@ -80,20 +88,48 @@ def run(db,folder,actor,args,blocked=()):
     return output
 
 
-def clear_before_submit(db,task):
-    held=rows(db,"SELECT path,owner,base FROM files WHERE task=? AND state='claimed' ORDER BY path",task)
-    if not held:
-        return
-    dirs=roots(db)
-    problems=[]
-    for entry in held[:12]:
+def preflight(db,task,offset=0,limit=100):
+    """Return every outstanding file through bounded pages, never granting an expired write."""
+    need(type(offset) is int and 0<=offset<2**31,"文件检查起点无效")
+    total=scalar(db,"SELECT count(*) FROM files WHERE task=? AND state='claimed'",task)
+    held=rows(db,"SELECT * FROM files WHERE task=? AND state='claimed' ORDER BY path LIMIT ? OFFSET ?",
+              task,limit,offset)
+    pending={}
+    for key,raw in db.execute("SELECT key,value FROM meta WHERE key GLOB 'bundle:*' AND json_extract(value,'$.task')=?",(task,)):
+        manifest=json.loads(raw)
+        pending.update({value["version"]:key[7:] for name,value in manifest["files"].items() if name not in manifest["done"]})
+    items=[]
+    for entry in held:
+        item={"path":entry["path"],"base":entry["base"],"expired":entry["expires"]<=now()}
+        bundle=pending.get(entry["version"])
+        action="inspect"
         try:
-            current=digest(checked(dirs[entry["owner"]],entry["path"]))
-            action="release" if current==entry["base"] else "reconcile" if current=="-" else "commit"
-        except (Problem,OSError):
-            action="inspect"
-        problems.append(entry["path"]+" → "+action)
-    raise Problem(f"还有 {len(held)} 个文件需要交接，请使用 room_claim batch。"+"、".join(problems))
+            p,other=lease_paths(db,entry["owner"],entry["path"])
+            current=digest(p)
+            if bundle:
+                item["bundle"]=bundle
+                verify_lease(entry,p,other)
+                action="publish"
+            elif current=="-" and entry["base"]!="-":
+                action="reconcile"
+            elif item["expired"]:
+                action="claim" if current==entry["base"] else "inspect"
+            elif current==entry["base"]:
+                action="release"
+            else:
+                action="commit"
+        except (ValueError,OSError) as exc:
+            item["error"]=str(exc) if isinstance(exc,Problem) else "文件暂时无法核对"
+        items.append({**item,"action":action})
+    return {"total":total,"items":items,"nextOffset":offset+limit if total>offset+limit else None}
+
+
+def clear_before_submit(db,task):
+    result=preflight(db,task,limit=12)
+    if result["total"]:
+        problems=[i["path"]+" → "+i["action"] for i in result["items"]]
+        raise Problem(f"还有 {result['total']} 个文件需要交接。room_claim preflight 查看全部，普通文件用 batch。"+
+                      "、".join(problems))
 
 
 def due(db):
@@ -167,7 +203,6 @@ def review_stamp(db,task):
     scope.append(versions)
     parent=one(db,"SELECT text,proposal,spec FROM tasks WHERE id=?",task["parent"])
     if parent:
-        import json
         cfg=json.loads(parent["spec"])
         scope.append([parent["text"],parent["proposal"],cfg.get("constraints"),cfg.get("verification")])
     scope.append(rows(db,"SELECT id,text,valid FROM decisions WHERE task IN (?,?,'') ORDER BY id",task["id"],task["parent"]))

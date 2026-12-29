@@ -227,12 +227,21 @@ class Install:
             runtime_call(info,"/runtime/shutdown")
             time.sleep(.8)
 
-    def install(self,plugin_only=False):
+    def verify_installed(self):
+        """Never silently overwrite a hand edit in either installed plugin."""
+        for path,key in ((self.market,"marketHash"),(self.agypath,"agyHash")):
+            previous=self.old.get(key)
+            if previous:
+                need(tree_sha(path)==previous,"已安装的插件文件发生变化，请先保留并核对手动修改。")
+
+    def install(self,plugin_only=False,*,keep_backups=False):
         if plugin_only:
             old_version=self.old.get("version","")
-            need(old_version.split(".")[:2]==VERSION.split(".")[:2] and
+            compatible=(old_version.split(".")[:2]==VERSION.split(".")[:2] or
+                        (VERSION=="4.4.0" and old_version in ("4.3.7","4.3.8")))
+            need(compatible and
                  (self.data/"registry.db").is_file() and self.local.is_file(),
-                 "仅插件更新要求本机已安装同一主次版本。")
+                 "仅插件更新要求本机已安装兼容版本并保留原共享库。")
             for dest in (self.agypath,self.market/"plugins"/NAME):
                 need((dest/"core/schema.py").read_bytes().replace(b"\r\n",b"\n")==
                      (SOURCE/"core/schema.py").read_bytes().replace(b"\r\n",b"\n"),
@@ -247,13 +256,15 @@ class Install:
                  Path(selected["source"]["path"]).resolve()==self.market/"plugins"/NAME,
                  "本地插件未启用或来源已变化，请先在客户端核对")
             need(self.market.is_dir() and self.agypath.is_dir(),"插件目录缺失，请先核对当前安装")
+            self.verify_installed()
             need(not (self.config_state().get("plugins") or {}).get("enabled") is False,
                  "Antigravity 的插件已禁用，保持原设置")
             from core.maintenance import busy
             from core.store import Library
             from core.upgrade import patch_in_use
-            check=patch_in_use if plugin_only else busy
-            need(not check(Library(self.data)),"协作正在进行，请在任务空闲时升级")
+            lib=Library(self.data)
+            need(not patch_in_use(lib) and (plugin_only or not busy(lib)),
+                 "请先处理执行中任务、待发消息、未交接文件或配对草稿，再升级。")
         key=time.strftime("%Y%m%d-%H%M%S")+"-"+uuid.uuid4().hex[:6]
         backup=assert_under(self.backups/key,self.backups)
         stage=assert_under(self.app/"staging"/key,self.app)
@@ -282,6 +293,9 @@ class Install:
         # The panel updater holds maintenance.lock across its installer subprocess.
         managed=SOURCE.parent==self.app/"incoming"
         with nullcontext() if managed else owner(self.app/"maintenance.lock"):
+            if self.old:
+                need(read_json(self.record,{})==self.old,"安装状态已变化，请重新核对。")
+                self.verify_installed()
             if plugin_only:
                 with snapshot_guard(self.data,backup,plugin_only=True):
                     self.stop()
@@ -291,7 +305,7 @@ class Install:
                 if self.old:
                     snapshot(self.data,backup)
                 result=self.apply(agy,market,previous,backup,key)
-            result["cleanup"]=backups.finish(Library(self.data),stage,files)
+            result["cleanup"]=backups.finish(Library(self.data),stage,files,keep_backups=keep_backups)
             return result
 
     def apply(self,agy,market,previous,backup,key,*,plugin_only=False):
@@ -367,6 +381,7 @@ class Install:
 
     def uninstall(self,restore_library=False):
         need(self.old,"未发现本工具管理的安装")
+        self.verify_installed()
         backup=assert_under(self.backups/self.old["backup"],self.backups)
         need(backup.parent==self.backups and (backup/"before.json").is_file(),"未找到回滚记录")
         previous=load(backup/"before.json")
@@ -377,8 +392,7 @@ class Install:
         from core.store import Library
         from core.maintenance import busy
         check=patch_in_use if self.old.get("pluginOnly") and not restore_library else busy
-        if restore_library:
-            need(not patch_in_use(Library(self.data)),"请先处理待发消息和未完成的编辑。")
+        need(not patch_in_use(Library(self.data)),"请先处理待发消息和未完成的编辑。")
         need(not check(Library(self.data)),"协作仍在工作或有待应用的编辑，请处理后再回滚")
         self.stop()
         restored=restore_copy(backup,self.data) if restore_library else None
@@ -395,15 +409,16 @@ if __name__=="__main__":
     p.add_argument("--lab",type=Path)
     p.add_argument("--data",type=Path)
     p.add_argument("--plugin-only",action="store_true",help="Patch compatible plugin files without importing or changing room history")
+    p.add_argument("--keep-backups",action="store_true",help="Skip retention cleanup for this install only")
     p.add_argument("--restore-library",action="store_true",help="Restore a verified upgrade snapshot to a separate folder on rollback")
     args=p.parse_args()
-    if args.plugin_only and args.action!="install":
-        p.error("--plugin-only requires install")
+    if (args.plugin_only or args.keep_backups) and args.action!="install":
+        p.error("--plugin-only and --keep-backups require install")
     if args.restore_library and args.action!="uninstall":
         p.error("--restore-library requires uninstall")
     try:
         app=Install(args.lab,args.data)
-        print(dumps(app.install(args.plugin_only) if args.action=="install" else app.uninstall(args.restore_library)))
+        print(dumps(app.install(args.plugin_only,keep_backups=args.keep_backups) if args.action=="install" else app.uninstall(args.restore_library)))
     except (Problem,OSError,ValueError,KeyError,subprocess.SubprocessError) as e:
         print("安装或回滚失败：" +str(e)[:440],file=sys.stderr)
         raise SystemExit(1)

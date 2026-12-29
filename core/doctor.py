@@ -12,6 +12,7 @@ from .adapters import codex_exe
 
 def doctor(lib):
     from .host import pulse
+    from .volumes import support
     agy_config=agy_home().parent/"config"
     plugin=agy_config/"plugins"/"codex-dual-agent"
     market=codex_home()/"plugins/cache/dual-agent-local/codex-dual-agent"
@@ -21,7 +22,7 @@ def doctor(lib):
     relay=pulse(lib)
     hooks=read_json(plugin/"hooks.json",{})
     return {"version":__version__,"python":platform.python_version(),"sqlite":sqlite3.sqlite_version,
-        "codexCli":bool(codex_exe()),"agyCli":bool(shutil.which("agy")),
+        "codexCli":bool(codex_exe()),"agyCli":bool(shutil.which("agy")),"zstd":support(),
         "codexInstalled":__version__ in caches,"codexCache":caches,
         "agyVersion":read_json(plugin/"plugin.json",{}).get("version"),
         "agyHooks":bool(hooks),"sidecarConfigured":sidecars.get("codex-dual-agent/room",{}).get("enabled",False),

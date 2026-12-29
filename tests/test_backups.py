@@ -126,6 +126,15 @@ class Backups(RoomTest):
         atomic(dest/"library.json",dumps({"source":str(self.lib.root),"hashes":hashes}))
         self.assertEqual(digest(restore_copy(dest,self.lib.root)/self.rel/"sample"),digest(self.file))
 
+    def test_preserve_backups_on_request_during_installation(self):
+        from core import backups
+        stage=home()/"staging"/"20260101-120000-abcdef"
+        stage.mkdir(parents=True)
+        (stage/"file").write_text("owned")
+        with patch.object(backups,"_clean",side_effect=AssertionError()):
+            info=backups.finish(self.lib,stage,backups.staged_files(stage),keep_backups=True)
+        self.assertEqual(info,{"removed":0,"freed":0,"issues":[],"retained":True})
+
     def test_stage_cleanup_only_unchanged(self):
         for sub,name in (("staging","20260101-000000-abcdef"),("incoming","a"*20)):
             stage=home()/sub/name

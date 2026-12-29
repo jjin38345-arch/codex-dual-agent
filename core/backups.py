@@ -425,13 +425,15 @@ def discard_stage(path,files):
     path.rmdir()
 
 
-def finish(lib,stage,files):
+def finish(lib,stage,files,*,keep_backups=False):
     """Maintenance failure cannot roll back a successful plugin installation."""
     issues=[]
     try:
         discard_stage(stage,files)
     except (OSError,ValueError):
         issues.append("暂存目录保留")
+    if keep_backups:
+        return {"removed":0,"freed":0,"issues":issues,"retained":True}
     try:
         with owner(home()/"backup.lock"):
             summary=_clean(lib)

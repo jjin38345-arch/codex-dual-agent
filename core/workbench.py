@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 
 from . import __version__, pairing
 from .access import grants
-from .base import SIDES, Problem, dumps, get, need, now, one, rows, scalar
+from .base import SIDES, dumps, fingerprint, get, need, one, rows, scalar
 from .coordination import DECISIONS, FINISHED, routes
 from .spaces import catalog
 from .store import current_seq, search
@@ -119,20 +118,10 @@ def classify(db, index):
     return overview
 
 
-def board(lib):
-    entries=catalog(lib)
-    for item in entries:
-        if not item["active"]:
-            continue
-        try:
-            index=pairing.registry(lib,item["id"])
-            with lib.connect(item["id"],False) as db:
-                current=get(db,"room")
-                item.update(state=current["state"],epoch=current["epoch"],name=current["name"])
-                item.update(classify(db,index))
-        except (OSError,sqlite3.Error,Problem):
-            item.update(state="offline",active=False,issues=[])
-    return {"rooms":entries,"version":__version__,"spaceMenu":True,"data":str(lib.root)}
+def board(lib, previous=None):
+    view={"rooms":catalog(lib,classify),"version":__version__,"spaceMenu":True,"data":str(lib.root)}
+    stamp=fingerprint(dumps(view))[:24]
+    return {"unchanged":True} if previous==stamp else {**view,"signature":stamp}
 
 
 def check(meta,a):
@@ -177,9 +166,11 @@ def task_page(db, args):
                    "ORDER BY id DESC LIMIT 4",keys)
     artifacts=rows(db,"SELECT path,task,owner,version,state,updated FROM files WHERE task IN "
                    "(SELECT value FROM json_each(?)) ORDER BY updated DESC,path LIMIT 4",keys)
+    pending=scalar(db,"SELECT count(*) FROM files WHERE state='claimed' AND task IN "
+                   "(SELECT value FROM json_each(?))",keys)
     opinions=rows(db,"SELECT * FROM opinions WHERE task IN (SELECT value FROM json_each(?))",keys)
     return {"total":len(ids),"offset":offset,"pageSize":PAGE,"roots":heads,"current":current,"tasks":tasks,
-            "decisions":decisions,"artifacts":artifacts,"opinions":opinions}
+            "decisions":decisions,"artifacts":artifacts,"pendingFiles":pending,"opinions":opinions}
 
 
 def library_page(db,args):
@@ -193,6 +184,8 @@ def library_page(db,args):
     clauses,params=[],[]
     if section=="decisions" and not args.get("withdrawn"):
         clauses.append("valid=1")
+    if section=="files" and args.get("pendingOnly"):
+        clauses.append("state='claimed'")
     if section=="versions" and args.get("path"):
         clauses.append("path=?")
         params.append(args["path"])
@@ -204,7 +197,7 @@ def library_page(db,args):
         params.append(str(args["query"]).strip()[:200])
     sql=" FROM "+section+(" WHERE "+" AND ".join(clauses) if clauses else "")
     total=scalar(db,"SELECT count(*)"+sql,*params)
-    offset=max(0,int(args.get("offset") or 0))
+    offset=min(max(0,int(args.get("offset") or 0)),max(0,(total-1)//40*40))
     return {"section":section,"items":rows(db,"SELECT "+fields+sql+" ORDER BY "+order+" LIMIT 40 OFFSET ?",*params,offset),
             "total":total,"offset":offset,"pageSize":40}
 

@@ -1,14 +1,12 @@
 <div align="center">
   <img src="ui/mark.svg" width="64" height="64" alt="Dual Agent">
   <h1>Dual Agent</h1>
-  <p><strong>Codex × Antigravity 双向协作插件</strong></p>
-  <p>配对一次，之后在任一端发指令。Codex 和 Antigravity 自主分工、交叉复核，由牵头方汇总交付。</p>
+  <p><strong>让 Codex 和 Antigravity 在各自的聊天里，协作完成同一个任务。</strong></p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip">下载 Windows 版 v4.3.8</a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/latest">Windows 正式版</a> ·
     <a href="#ai-安装">AI 安装</a> ·
     <a href="#怎么用">使用流程</a> ·
     <a href="#已配对但对方没收到消息">收不到消息</a> ·
-    <a href="#主要功能">主要功能</a> ·
     <a href="docs/GUIDE.md">图文指南</a> ·
     <a href="CHANGELOG.md">更新记录</a> ·
     <a href="docs/README_EN.md">English</a>
@@ -17,94 +15,96 @@
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/workflow-mobile.png">
-  <img src="docs/images/workflow.png" width="100%" alt="在 Antigravity 左侧栏配对，从任一端发出任务，双方分工复核后交付">
+  <img src="docs/images/workflow.png" width="100%" alt="在 Antigravity 左侧栏配对，从任一端发起任务，双方分工复核后交付">
 </picture>
 
 ## 怎么用
 
-1. **配对两个聊天**　在 Antigravity 左侧栏点 **协作中心 → 新建共享会话**。可以同时新建两个聊天，也可以沿用一端或两端的已有聊天。
-2. **设定共同任务**　选好项目和两端权限，核对共享范围。填写 **首个任务**，配对后就会启动。也可以留空，稍后从聊天发起。
-3. **回到任一端聊天**　看到 **已配对** 就可以关闭面板。在任一已配对的聊天里明确要求双方协作，之后在同一个窗口补充要求、跟进进度、接收结果。
-
-普通提问仍由当前智能体回答。**无需在两个窗口之间转发消息，也不用每一步都回面板派单。**
+1. 在 **Antigravity 左侧栏 → 协作中心** 点 **新建共享会话**。可以新建两个聊天，也可以选用一端或两端的已有聊天。
+2. 选项目目录、核对两端权限。把共同目标写进 **首个任务**，也可以先留空。确认配对后，已填写的任务会自动启动。
+3. 看到 **已配对** 后就可以关掉面板。在任一已配对的原生聊天里明确要求双方协作，之后在同一处补充要求、跟进进度、接收结果。普通提问仍由当前一端回答。
 
 <details>
-<summary>查看配对按钮和项目选择</summary>
+<summary>查看配对表单及项目选择</summary>
 
-![选择配对方式和项目，填写首个任务，确认共享范围](docs/images/pair-controls.png)
+<img src="docs/images/pair-controls.png" width="522" alt="新建共享会话，选择项目、核对权限并填写首个任务">
 
-新建 Codex 聊天时，如果项目不在列表里，先在 Codex 桌面端按 `Ctrl+O` 添加文件夹，再回面板点 **刷新项目**。新建聊天选 **创建并自动配对**。保留两个已有聊天时，选 **配对两个已有会话 → 核对配对 → 确认并配对**。
+如果 Codex 的项目列表没有目标目录，在 Codex 桌面端按 `Ctrl+O` 添加文件夹，再回到表单点 **刷新项目**。两个已有聊天默认仅共享消息，文件协作需要另选目录和权限。
 
 </details>
+
+## 工作台
+
+工作台把等你批准的方案、需要核对的异常和双方正在处理的任务分开。平时让双方自主推进，需要做决定时再回来。
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/images/small.png">
+  <img src="docs/images/overview.png" width="100%" alt="工作台聚焦当前分工与投递核对，其余项目按进度排列。截图使用模拟数据">
+</picture>
+
+| 你想了解什么 | 打开哪里 |
+| --- | --- |
+| 谁在做，谁在等 | **任务** 里查看分工、依赖、交接原话和复核进度。可以暂停、调整或接管。 |
+| 双方具体说了什么 | **共同会话** 里检索原话、旧版本和投递回执。不同项目分别保存收件人和草稿。 |
+| 哪份文件和决定有效 | **资料** 里查文件版本、证据与决策。批量交付可筛选待交接文件。 |
+| 哪些事值得打断我 | **设置 → 智能提醒** 控制系统提示。需要决定、异常无法自动恢复、主任务首次验收完成时才提醒。 |
+
+[查看任务与复核](docs/GUIDE.md#一句话自主协作) · [文件与历史](docs/GUIDE.md#文件与历史) · [管理配对](docs/GUIDE.md#管理共享会话)
 
 ## 已配对但对方没收到消息
 
-**先看「投递记录」。** 两端绿点表示插件在线。若顶部出现 **核对待办**，且目标端显示 **待确认空闲** 或 **未发送，待核实**，消息还在共享会话里等候。无需重新配对，也不用去原聊天发问候。
+**先看共同会话的「投递记录」。** 插件在线只说明连接状态。看到「本轮合并」时，对方可在当前回合取件。看到「回执待核对」时，先看原聊天和队列，避免重复发送。
 
-1. 点顶部的 **核对待办**，展开 **连接与投递详情**。
-2. 在接收方卡片里点蓝色的 **核对待办 #编号**，核对要发的那一条。编号以你的面板为准。
-3. 查看对方的原聊天。确认已空闲、没有同一条提醒排队后，点 **已确认空闲，投递一次**。只点一次，可能启动一个模型回合。
+若工作台列出 **待确认空闲**，点 **需要核对 → 核对待办**。也可以在项目内点 **配对与权限 → 检测配对**。
+
+1. 展开 **连接与投递详情**，在接收方卡片点击 **核对待办 #编号**。
+2. 确认原聊天空闲、没有同一条排队提醒，再点 **已确认空闲，投递一次**。这会尝试发送原待办，可能启动一次模型调用。
+
+<img src="docs/images/pending.png" width="545" alt="待确认空闲时在接收方卡片中查找核对待办按钮">
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/confirm-idle-mobile.png">
-  <img src="docs/images/confirm-idle.png" width="100%" alt="从顶部核对待办进入接收方卡片，点击待办编号，确认原聊天空闲后投递一次">
+  <img src="docs/images/confirm-idle.png" width="430" alt="核对原聊天后，允许投递已有待办一次">
 </picture>
 
-看到该条记录变为 **已取上下文**，就表示对方已读取这条待办。若显示 **等待回执** 或 **投递待核实**，先看原聊天，避免重复发送。**一键修复** 用于核对连接和同步，不会重发消息。[更多排查方法](docs/GUIDE.md#检测与修复配对)
-
-## 主要功能
-
-| 工作环节 | 双方如何协作 |
-| --- | --- |
-| 分工与复核 | 发起方牵头，按能力和权限分工。独立步骤可并行，关键成果由另一端复核。 |
-| 长任务 | 插件自动记录原聊天里的可见进展。恢复时可查看检查点和待办，自动记录标为“待核实”。 |
-| 文件协作 | 两端可共用或分别指定目录。同一文件一次只由一端编辑。插件根据工作记录自动续期，发现外部改动时停止续期，交接前核对版本。 |
-| 消息提醒 | 对方忙时合并待办，优先在当前轮处理。确认空闲后仍有工作才提醒。 |
-| 人工控制 | 随时回到面板批准方案、暂停、重新分工或接管。通过 **⋯ → 编辑共享会话** 更换聊天、调整目录或分别设置仅聊天、只读、可编辑。 |
-
-<details>
-<summary>如何确认配对和收件状态</summary>
-
-在协作中心点 **检测配对**。两端插件会在本机确认连接，检查或修复时无需在聊天中发送测试消息。
-
-<img src="docs/images/silent-pair.png" width="642" alt="检测配对面板显示两端在线、上次双端确认时间和一键修复入口">
-
-**已配对** 表示两个聊天已绑定。展开 **连接与投递详情** 可查看对方是否已获取任务上下文。连接异常时可点 **一键修复**，保留现有任务和已读位置。[排查连接问题](docs/GUIDE.md#检测与修复配对)
-
-</details>
+**一键修复** 只核对连接和同步，不会发测试消息。无需用问候唤醒另一端，也无需取消配对。[其他情况和恢复方法](docs/GUIDE.md#检测与修复配对)
 
 ## 安装
 
-适用于 Windows。先安装并登录 Codex 和 Antigravity，确认 `agy` 和 Python 3.10+ 可用。安装器会自动查找桌面端附带的 Codex。以下方式任选一种。
+需要 Windows、Codex、Antigravity、可用的 `agy` 和带 SQLite FTS5 的 Python 3.10+。安装器会创建独立的 Python 环境。
 
 ### AI 安装
 
-复制下面的提示词，发给能在本机执行命令的 Codex 或 Antigravity。
+把下面一段交给能在本机执行命令的助手。已有本地包时附上文件路径。
 
 ```text
-请在这台 Windows 电脑上为 Codex 和 Antigravity 安装 Dual Agent。
+请在本机 Windows 上为 Codex 和 Antigravity 安装 Dual Agent。
 项目地址 https://github.com/jjin38345-arch/codex-dual-agent
-阅读 AI_SETUP.md，下载最新正式版的 Windows ZIP，核对 SHA-256 后用随包安装器安装。
-保留已有聊天、数据和其他插件，不替我信任钩子、配对或发消息。
-完成后核对插件版本，告诉我如何打开协作中心、还需手动完成哪些步骤。
+先读 AI_SETUP.md。优先使用我指定的本地 Windows ZIP 和同版 SHA-256 校验文件。没有指定时，从项目的最新正式版获取，不降级。
+先核对来源、校验值和现有安装，检查未完成的操作。有任务运行、待发消息或未交接文件时，保留原状并告诉我。
+用随包安装器完成备份和安装。保留配对、历史、其他插件及原生设置，不代我信任钩子，不发测试消息。
+运行本机诊断，分别报告版本、工具发现和实际连接状态，说明还需我做的重载步骤。
 ```
 
-[下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/latest/download/Dual-Agent-AI-Install.txt) · [AI 安装指南](AI_SETUP.md)
+[随包提示词](docs/INSTALL_PROMPT.txt) · [正式版提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/latest/download/Dual-Agent-AI-Install.txt) · [AI 安装指南](AI_SETUP.md)
 
 ### 手动安装
 
-下载 [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip) 和 [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip.sha256)，[校验下载](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+从[正式版下载页](https://github.com/jjin38345-arch/codex-dual-agent/releases/latest)获取 Windows ZIP 和同版校验文件，也可以使用维护者提供的本地包。[校验下载](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。升级前请先收好进行中的工作。重新加载两端插件，在 Codex **设置 → 钩子 → 双向协作** 审阅变更。
 
-**安装或升级后**，重新加载两端插件，在 Codex 桌面端 **设置 → 钩子 → 双向协作** 审阅本插件。协作期间保持两个客户端和插件可用。
+<details>
+<summary>v4.4.0 指定版本链接，正式发布后可用</summary>
 
-## 数据与用量
+[Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip.sha256)
 
-插件只同步你确认配对的聊天中可见的消息。共享库和备份保存在本机，可自定义位置。取消配对保留共享历史，删除共享会话不会删除原生聊天和项目文件。
+</details>
 
-被动同步、连接检查和后台续期不调用模型。新建聊天、派单和复核可能调用所选模型并消耗额度。客户端仍会显示领取文件、提交成果或请求复核等实际工具调用。
+## 数据和用量
 
-[存储与更新](docs/GUIDE.md#存储与更新) · [备份与恢复](docs/GUIDE.md#本地数据和恢复) · [开发文档](docs/DEVELOPMENT.md) · [问题反馈](https://github.com/jjin38345-arch/codex-dual-agent/issues)
+只同步确认配对的聊天中可见的记录。共享库和备份保存在可选的本机目录。取消配对、卸载时保留共享历史，删除共享会话不删除原生聊天和项目文件。插件权限约束协作工具以及宿主能识别的编辑动作，无法全面拦截直接 Shell 操作。
 
----
+被动同步、连接检查和后台续期不调用模型。派单、复核及部分新建流程会使用客户端额度。保持两端及插件可用，模型才能接续工作。
 
-Dual Agent 是独立的 [MIT](LICENSE) 开源项目，与 OpenAI 和 Google 无官方隶属关系。感谢 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 在面板设计和 AI 安装流程上的启发。
+[存储与更新](docs/GUIDE.md#存储与更新) · [备份与回退](docs/GUIDE.md#本地数据和恢复) · [开发文档](docs/DEVELOPMENT.md) · [反馈问题](https://github.com/jjin38345-arch/codex-dual-agent/issues)
+
+Dual Agent 是独立的 [MIT](LICENSE) 项目，与 OpenAI 和 Google 无官方隶属关系。感谢 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 在入口设计和 AI 安装流程方面的启发。工作台的信息布局和动效设计也参考了 [FlClash](https://github.com/concord-net/FlClash) 和 [cc-switch](https://github.com/farion1231/cc-switch)。

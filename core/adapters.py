@@ -87,10 +87,9 @@ def native_turns(session, cursor=None):
         request(1, "initialize", {"clientInfo": {"name": "codex_dual_agent", "title": "Dual Agent",
                                                 "version": __version__}})
         request(None, "initialized", {})
-        try:
-            request(2, "thread/read", {"threadId": session, "includeTurns": False})
-        except Problem:
-            pass
+        info=request(2, "thread/read", {"threadId": session, "includeTurns": False})
+        need(isinstance(info,dict) and isinstance(info.get("thread"),dict)
+             and info["thread"].get("id")==session,"宿主返回的聊天身份无法确认")
         seen = set()
         while True:
             page = request(3 + len(seen), "thread/turns/list",
@@ -118,11 +117,10 @@ def history_paths(side, session):
         candidates = [root / "transcript_full.jsonl", root / "transcript.jsonl"]
     else:
         root = codex_home() / "sessions"
-        candidates = sorted(root.rglob("*" + session + "*.jsonl")) if root.is_dir() else []
+        candidates = sorted(root.rglob("*" + session + "*.jsonl*")) if root.is_dir() else []
     return [p for p in candidates if p.is_file() and p.resolve() == p.absolute() and p.stat().st_nlink == 1 and
-            (side == "agy" or p.name in (session + ".jsonl", "rollout-" + session + ".jsonl")
-             or re.fullmatch(r"rollout-(?:[0-9T:-]+-)?" + session +
-                             r"(?:_[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})?\.jsonl", p.name))]
+            (side == "agy" or re.fullmatch(r"(?:rollout-(?:[0-9T:-]+-)?)?" + session +
+             r"(?:_[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12})?\.jsonl(?:\.(?:zst|zstd|gz|bz2|xz|lz4|zip|br))?", p.name))]
 
 
 def model_profile(side, model, effort=None, policy=None, base=None):

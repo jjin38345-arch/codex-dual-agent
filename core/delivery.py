@@ -35,6 +35,9 @@ def invalidate(db, task=None):
     db.execute(f"UPDATE outbox SET state='expired',updated=?,detail='版本已失效' WHERE state IN {OPEN}" + clause,
                (now(), *args))
     db.execute("UPDATE files SET state='released',expires=0 WHERE state='claimed'" + clause, args)
+    # Retire only plugin-side reservations. Never remove drafts or project files.
+    db.execute("DELETE FROM meta WHERE key GLOB 'bundle:*'"+
+               (" AND json_extract(value,'$.task')=?" if task else ""),args)
 
 
 def valid(db, row):

@@ -120,6 +120,7 @@ function renderTasks(reset=false){
     (t.stage==='accepted'?'<div class="proposal preserve"><b>'+glyph('check')+' 最终交付</b><p>'+
       esc(excerpt(t.result||t.accepted,260))+'</p></div>':'')+
     '<div class="actions">'+taskControls(head,true)+
+    (room.pendingFiles?btn('pendingFiles',room.pendingFiles.toLocaleString()+' 个文件待交接',room.current,'link'):'')+
     (head!==t&&head.handoff&&projectState.step!==head.id?btn('read','查看交接原话',head.handoff.seq,'link'):'')+
     btn('taskDetail',t.text.length>60||t.proposal.length>300||t.result.length>260?'查看全文与管理':'任务详情与管理',t.id,'link')+'</div></header>';
   const markup=taskPicker()+'<div class="task-layout"><div><section class="card sequence" data-stable="main-'+esc(t.id)+'">'+section+

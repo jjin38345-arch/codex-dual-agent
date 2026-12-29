@@ -2,6 +2,18 @@ from .support import *
 
 
 class Workbench(RoomTest):
+    def test_same_home_summary_is_not_resent_and_no_identity_in_offline_room(self):
+        first=panel(self.lib,"workbench",{})
+        self.assertEqual(panel(self.lib,"workbench",{"ifMatch":first["signature"]}),{"unchanged":True})
+        self.task(owner="agy")
+        later=panel(self.lib,"workbench",{"ifMatch":first["signature"]})
+        self.assertNotEqual(first["signature"],later["signature"])
+        with patch.object(self.lib,"connect",side_effect=Problem("不可用")):
+            offline=panel(self.lib,"workbench",{})
+        self.assertEqual(offline["rooms"][0]["state"],"offline")
+        for session in self.ids.values():
+            self.assertNotIn(session,dumps(first)+dumps(offline))
+
     def test_no_archive_activity_for_rejected_credentials(self):
         with patch("core.service.sync") as sync:
             self.assertRaises(Problem,self.call,"codex","room_context",ref="not-a-ref")
@@ -157,6 +169,21 @@ class Workbench(RoomTest):
         self.assertEqual(self.read("libraryPage",section="decisions")["total"],1)
         self.assertEqual(self.read("libraryPage",section="decisions",withdrawn=True)["total"],2)
         self.assertRaises(Problem,self.read,"libraryPage",section="bogus")
+
+    def test_pending_file_filter_follows_renewals_and_last_page_shrink(self):
+        t=self.task(owner="codex")
+        def batch(op,n):
+            return self.call("codex","room_claim",action="batch",operation=op,task=t["id"],rev=t["rev"],
+                             items=[{"path":"outputs/"+str(i)} for i in range(n)])
+        batch("claim",41)
+        self.assertEqual(self.read("roomView",view="tasks")["pendingFiles"],41)
+        last=self.read("libraryPage",task=t["id"],section="files",offset=40,pendingOnly=True)
+        self.assertEqual(len(last["items"]),1)
+        batch("release",2)
+        last=self.read("libraryPage",task=t["id"],section="files",offset=40,pendingOnly=True)
+        self.assertEqual((last["total"],last["offset"]),(39,0))
+        self.assertEqual(self.read("libraryPage",section="files")["total"],41)
+        self.assertEqual(self.read("roomView",view="tasks")["pendingFiles"],39)
 
     def test_only_panel_may_open_safe_alerts(self):
         from core import alerts

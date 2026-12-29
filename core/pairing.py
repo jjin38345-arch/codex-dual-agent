@@ -83,6 +83,7 @@ def status(lib,side,session,args):
 
 def log_check(side,uid):
     """Read only the selected chat's local file metadata and Codex identity headers."""
+    from .volumes import decoded, header
     try:
         paths=adapters.history_paths(side,uid)
     except ERRORS:
@@ -91,12 +92,9 @@ def log_check(side,uid):
     mismatch=False
     for path in paths:
         try:
-            with path.open("rb") as f:
+            with decoded(path,header_only=True) as f:
                 if side=="codex":
-                    head=json.loads(f.readline(4*1024*1024))
-                    if head.get("type")!="session_meta":
-                        continue
-                    if head["payload"].get("id")!=uid:
+                    if header(f)!=uid:
                         mismatch=True
                         continue
                 elif not f.read(1):

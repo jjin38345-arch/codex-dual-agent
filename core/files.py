@@ -6,25 +6,29 @@ import json
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
+import stat
 import time
 import unicodedata
 
 from .base import SIDES, PANEL, Problem, atomic, body, dumps, get, need, now, one, opposite, put, rows, scalar, token, fingerprint
+from .access import access, allow
 from .store import emit
 from .workflow import detail, require_rev
 
 LEASE = 1800
 PROTECTED = {".git", ".codex", ".gemini", ".agents", ".ssh", ".aws", ".env", ".cc-switch",
-             ".dual-drafts", "node_modules", ".venv", "_backups"}
+             ".dual-drafts", ".dual-handoff", "node_modules", ".venv", "_backups"}
 OFFICE = {".doc", ".docx", ".docm", ".xlsx", ".xls", ".ppt", ".pptx", ".xlsm", ".pptm", ".odt"}
 
 
 def digest(p):
-    if not p.exists():
+    try:
+        stream=p.open("rb")
+    except FileNotFoundError:
         return "-"
-    need(p.is_file(), "该路径不是普通文件")
-    h = hashlib.sha256()
-    with p.open("rb") as f:
+    with stream as f:
+        need(stat.S_ISREG(os.fstat(f.fileno()).st_mode), "该路径不是普通文件")
+        h = hashlib.sha256()
         for block in iter(lambda: f.read(1024 * 512), b""):
             h.update(block)
     return h.hexdigest()
@@ -47,10 +51,15 @@ def checked(root, rel, zones=()):
     need(root, "此侧尚未选择工作目录")
     base = Path(root)
     path = base / relative(rel)
-    need(base.is_dir() and path.resolve() == path.absolute() and path.resolve().is_relative_to(base),
+    resolved=path.resolve()
+    need(base.is_dir() and resolved == path.absolute() and resolved.is_relative_to(base),
          "禁止跨目录、符号链接或目录联接")
-    if path.is_file():
-        need(path.stat().st_nlink == 1, "不支持硬链接文件")
+    try:
+        info=path.stat()
+    except FileNotFoundError:
+        pass
+    else:
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "不支持目录或硬链接文件")
     for zone in zones:
         z = Path(zone)
         z = z if z.is_absolute() else base / z
@@ -99,8 +108,16 @@ def publish(source, target, expected, sha):
         shutil.copyfile(source, tmp)
         need(digest(tmp) == sha and digest(source) == sha, "复制时文件发生变化")
         locks(target)
+        need(target.resolve()==target,"目标位置在交接期间发生变化")
         need(digest(target) == expected, "发布时目标发生变化")
-        os.replace(tmp, target)
+        # A new path must still be vacant at the instant of publication.
+        if expected!="-":
+            os.replace(tmp, target)
+        elif os.name=="nt":
+            os.rename(tmp,target)
+        else:
+            os.link(tmp,target)
+            tmp.unlink()
         need(digest(target) == sha, "发布后的校验失败")
     finally:
         tmp.unlink(missing_ok=True)
@@ -119,7 +136,6 @@ def check_handoff(meta,rel):
 
 
 def lease_paths(db, actor, rel):
-    from .access import access
     meta=get(db,"room")
     dirs=roots(db)
     p=checked(dirs[actor],rel,meta["readonly"])
@@ -128,7 +144,7 @@ def lease_paths(db, actor, rel):
     if (meta.get("handoff")=="local" or
             (meta.get("creation") or meta.get("strictFiles")) and rel not in meta.get("deliverables",[])):
         dst=""
-    mirror=checked(dst,rel,meta["readonly"]) if dst else None
+    mirror=(p if Path(dst)==Path(dirs[actor]) else checked(dst,rel,meta["readonly"])) if dst else None
     locks(p)
     if mirror and mirror!=p:
         locks(mirror)
@@ -151,15 +167,17 @@ def verify_lease(entry,p,mirror):
     stamps={}
     for path,expected in checks:
         stamp=file_stamp(path)
+        if stamp is None and expected=="-":
+            stamps[path]=None
+            continue
         need(digest(path)==expected and file_stamp(path)==stamp,
              "文件已变化，请核对版本后提交、交接或重新领取")
         stamps[path]=stamp
     return stamps
 
 
-def claim(db, folder, actor, a):
+def authorized_task(db,actor,a):
     need(actor in SIDES, "请通过已授权的客户端登记文件")
-    from .access import allow
     allow(db,actor,write=True)
     tid = a.get("task")
     t = detail(db,tid)
@@ -171,6 +189,12 @@ def claim(db, folder, actor, a):
         need(not t["parent"] or choose(db,spec(t),actor)["ready"],"当前能力与任务要求不匹配。")
     if t["parent"]:
         need(detail(db,t["parent"])["stage"] in ("assigned","running"), "上级任务已暂停")
+    return t
+
+
+def claim(db, folder, actor, a, *, staged=None, reserve=False, compact=False):
+    t=authorized_task(db,actor,a)
+    tid=t["id"]
     rel, action = relative(a.get("path")), a.get("action","claim")
     meta = get(db,"room")
     dirs = roots(db)
@@ -178,11 +202,19 @@ def claim(db, folder, actor, a):
         allow(db,opposite(actor),write=True)
         if dirs[opposite(actor)] and dirs[opposite(actor)]!=dirs[actor]:
             check_handoff(meta,rel)
-    p,mirror=lease_paths(db,actor,rel)
+    p,mirror=lease_paths(db,actor,rel) if staged is None else staged[1]
     entry = one(db, "SELECT * FROM files WHERE path=?", rel)
     active = entry and entry["state"] == "claimed" and entry["expires"] > now()
     owned = (entry and entry["owner"] == actor and entry["task"] == tid and
              entry["epoch"] == meta["epoch"] and entry["revision"] == t["rev"])
+    if entry and entry["state"]=="claimed" and staged is None:
+        from .generated import staged_version, retire_reservation
+        if staged_version(db,entry["version"]):
+            if action in ("release","reconcile") or (action=="claim" and not active):
+                # Any failed operation below rolls this change back to the caller's savepoint.
+                retire_reservation(db,entry["version"])
+            elif action!="renew":
+                raise Problem("此文件已预留为生成物，请用原清单 publish 核对。")
     if action=="reconcile":
         need(owned and entry["state"]=="claimed" and entry["base"]==a.get("base"),
              "移走核对需要原任务、当前授权和领取时的基线")
@@ -212,7 +244,7 @@ def claim(db, folder, actor, a):
         else:
             need(action == "claim", "租约失效，请重新获取文件状态")
             sha = digest(p)
-            other = digest(mirror) if mirror else "-"
+            other = (sha if mirror==p else digest(mirror)) if mirror else "-"
             if a.get("base"):
                 need(a["base"] == sha, "文件版本已变化")
             if entry and entry["state"] == "claimed" and not active:
@@ -223,8 +255,13 @@ def claim(db, folder, actor, a):
                        (rel,tid,actor,meta["epoch"],t["rev"],sha,other,now()+LEASE,vid,"claimed",sha,now()))
             emit(db,actor,"claim","已领取文件 " + rel,task=tid,detail={"category":a.get("category","source")})
         ret = one(db, "SELECT * FROM files WHERE path=?",rel)
+        if reserve:
+            stamps=verify_lease(ret,p,mirror)
+            return {"version":ret["version"],"base":ret["base"],"mirror":ret["mirror"],
+                    "stamps":[stamps[p],stamps[mirror] if mirror else None]}
         ret["requireDraft"] = meta.get("handoff")=="draft" or p.suffix.lower() in OFFICE
-        ret["draft"] = str(draft_path(dirs[actor],meta["id"],actor,rel))
+        if not compact or ret["requireDraft"]:
+            ret["draft"] = str(draft_path(dirs[actor],meta["id"],actor,rel))
         return ret
     need(active and owned, "文件所有权已变更或租约到期")
     if action == "release":
@@ -233,10 +270,9 @@ def claim(db, folder, actor, a):
         state = "released"
     elif action == "commit":
         need(a.get("base") == entry["base"], "缺少本次领取的基线哈希")
-        draft = draft_path(dirs[actor],meta["id"],actor,rel)
         need(a.get("draft") or (meta.get("handoff")!="draft" and p.suffix.lower() not in OFFICE),
              "请使用独立修订副本提交。")
-        src = draft if a.get("draft") else p
+        src=staged[0] if staged is not None else draft_path(dirs[actor],meta["id"],actor,rel) if a.get("draft") else p
         sha = digest(src)
         need(sha != "-", "未找到修订文件")
         need(a.get("hash") == sha, "提交的文件哈希与当前修订不符")
@@ -273,13 +309,16 @@ def edit_key(actor,rel):
 def guard_write(db, actor, filenames, cwd, call=""):
     """Gate declared editor paths. Shell tools cannot be fully mediated by native hooks."""
     meta = get(db,"room")
-    from .access import allow
     allow(db,actor,write=True)
     base = roots(db).get(actor)
     need(meta["state"] == "active" and base, "此房间只允许会话协作，或已暂停")
     for name in filenames:
         path = (Path(cwd or base) / name).absolute()
         need(path.is_relative_to(base), "请在配对项目范围内编辑")
+        if path.is_relative_to(Path(base)/".dual-handoff"):
+            from .generated import guard_stage
+            guard_stage(db,actor,path,base)
+            continue
         is_draft = path.is_relative_to(Path(base) / ".dual-drafts" / meta["id"] / actor)
         if is_draft:
             rel = str(path.relative_to(Path(base) / ".dual-drafts" / meta["id"] / actor)).replace("\\","/")
@@ -292,6 +331,8 @@ def guard_write(db, actor, filenames, cwd, call=""):
         need(q and q["owner"]==actor and q["state"]=="claimed" and q["expires"]>now()
              and q["epoch"]==meta["epoch"] and q["stage"] in ("assigned","running")
              and q["revision"]==q["rev"], "请先用 room_claim 领取该文件或使用已授权的独立修订副本")
+        from .generated import staged_version
+        need(not staged_version(db,q["version"]),"此文件已预留为生成物，请写入该批次的独立暂存目录。")
         if not is_draft:
             need(source.suffix.lower() not in OFFICE and meta.get("handoff")!="draft", "请先写入专用修订副本")
             need(digest(source) == q["hash"], "外部版本已改变，请核对修改后另存草稿")
@@ -299,14 +340,14 @@ def guard_write(db, actor, filenames, cwd, call=""):
 
 
 def guard_after(db, actor, filenames, cwd, call=""):
-    from .access import access
     meta=get(db,"room")
     base=roots(db).get(actor)
     if not base or meta["state"]!="active" or access(db,actor)!="edit":
         return
     for name in filenames:
         p=(Path(cwd or base)/name).absolute()
-        if not p.is_relative_to(base) or p.is_relative_to(Path(base)/".dual-drafts"):
+        if (not p.is_relative_to(base) or p.is_relative_to(Path(base)/".dual-drafts")
+                or p.is_relative_to(Path(base)/".dual-handoff")):
             continue
         rel=p.relative_to(base).as_posix()
         key=edit_key(actor,rel)

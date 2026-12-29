@@ -7,7 +7,7 @@ from .base import (SIDES, atomic, dumps, get, need, now, one, put, rows, scalar)
 from .delivery import pending
 from .history import accept
 from .background import progress
-from .store import current_seq
+from .store import current_seq, read_field
 
 
 def cost(s):
@@ -32,7 +32,7 @@ def clip(s, budget):
 def state(db):
     return {
         "through": current_seq(db),
-        "constraints": rows(db,"SELECT seq,source,substr(text,1,1300) AS text FROM events WHERE current=1 "
+        "constraints": rows(db,f"SELECT seq,source,substr({read_field(db)},1,1300) AS text FROM events WHERE current=1 "
                             "AND kind IN ('user','request') ORDER BY at DESC LIMIT 3"),
         "decisions": rows(db, "SELECT id,task,author,substr(text,1,1000) AS text FROM decisions "
                           "WHERE valid=1 ORDER BY id DESC LIMIT 20"),
@@ -180,6 +180,7 @@ def briefing(db, actor, a, visibility=None):
     queue.sort(key=lambda x:x[:3])
     limit=context_budget(restore=restore,page=page,count=len(queue),work=work,task=item)
     remaining=limit-50
+    field=read_field(db,view)
     def present(r):
         nonlocal remaining
         seq=r["seq"]
@@ -190,7 +191,6 @@ def briefing(db, actor, a, visibility=None):
                 f"#{seq} {r['source']} {r['kind']} {r['task']} ")
         if remaining<cost(prefix)+35:
             return
-        field="review_text(text)" if view.tasks else "text"
         value=one(db,f"SELECT substr({field},?,6000) text,length({field}) size FROM events WHERE seq=?",start+1,seq)
         budget=min(remaining-cost(prefix)-5,1200 if page else 240 if n or r["kind"]=="user" else 185)
         part=clip(value["text"],budget)

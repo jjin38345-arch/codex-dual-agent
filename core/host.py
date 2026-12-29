@@ -11,6 +11,7 @@ import mimetypes
 import os
 from pathlib import Path
 import secrets
+import select
 import socket
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from .adapters import agentapi
 from .base import (SIDES, Problem, agy_home, app_args, atomic, data_root, dumps, get, home, need,
                    now, read_json, rows, scalar, token)
 from .delivery import deliver
-from .history import sync
+from .history import sync, unchanged
 from .service import panel
 from .store import Library, current_seq
 
@@ -120,6 +121,18 @@ def etag(lib,rid):
                 get(db,"relayCheck",{}).get("state"),get(db,"relayHealth",{}).get("at"),
                 [get(db,"repair:"+s,{}).get("state") for s in SIDES]]
     return hashlib.sha256(dumps(data).encode()).hexdigest()[:16]
+
+
+def watch_stamp(path):
+    # A cheap change hint, never a substitute for authorization or the actual etag.
+    result=[]
+    for entry in (path,path.with_name(path.name+"-wal")):
+        try:
+            st=entry.stat()
+            result.append((st.st_size,st.st_mtime_ns,st.st_ino))
+        except FileNotFoundError:
+            result.append(None)
+    return result
 
 
 class LocalServer(http.server.ThreadingHTTPServer):
@@ -280,10 +293,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif action == "watch":
                 # One long poll per open view, not a model/tool polling loop.
                 signature = args.get("signature")
-                for _ in range(35):
-                    if s.done.wait(.45) or signature != etag(s.lib,args["room"]):
-                        break
+                dbpath=s.lib.path(args["room"])/"conversation.db"
+                previous=watch_stamp(dbpath)
                 latest=etag(s.lib,args["room"])
+                for turn in range(35):
+                    if latest!=signature or s.done.wait(.45):
+                        break
+                    if select.select([self.connection],[],[],0)[0] and not self.connection.recv(1,socket.MSG_PEEK):
+                        break  # Do not strand a half-closed native WebView connection.
+                    stamp=watch_stamp(dbpath)
+                    # Periodic full checks also cover liveness, WAL reuse and delayed file timestamps.
+                    if previous!=stamp or turn%8==7 or turn==34:
+                        latest=etag(s.lib,args["room"])
+                        previous=stamp
                 data = {"changed":signature!=latest, "removed":latest=="removed"}
             else:
                 data = panel(s.lib,action,args)
@@ -306,6 +328,7 @@ def pump(server):
     renewals = {}
     diagnosticians = {}
     dispatchers = {}
+    hints = {}
 
     def send_queued(rid,problems):
         try:
@@ -363,6 +386,9 @@ def pump(server):
                 server.done.set()
                 break
             active = lib.list()
+            ids={room["id"] for room in active}
+            hints={k:v for k,v in hints.items() if k[0] in ids}
+            root=lib.root
             if dispatchers:
                 dispatchers={k:v for k,v in dispatchers.items() if v.is_alive()}
             if diagnosticians:
@@ -370,7 +396,6 @@ def pump(server):
             if renewals:
                 renewals={k:v for k,v in renewals.items() if v.is_alive()}
             if probes:
-                ids={room["id"] for room in active}
                 probes={k:v for k,v in probes.items() if k in ids or v.is_alive()}
             for room in active:
                 rid = room["id"]
@@ -378,7 +403,10 @@ def pump(server):
                 if not sidecar:
                     for side in SIDES:
                         try:
-                            sync(lib,rid,side,native=not OFFLINE)
+                            hint=hints.setdefault((rid,side),{})
+                            if unchanged(hint,root):
+                                continue
+                            sync(lib,rid,side,native=not OFFLINE,hint=hint)
                             problems.pop(side,None)
                         except Exception as ex:
                             problems[side] = "待读取：" + type(ex).__name__
@@ -403,32 +431,31 @@ def pump(server):
                 target = "agy" if sidecar else "codex"
                 if not OFFLINE and (not sidecar or os.environ.get("ANTIGRAVITY_LS_ADDRESS")):
                     try:
-                        if sidecar and rid not in diagnosticians:
-                            from .relay import requested
-                            with lib.connect(rid,False) as db:
-                                diagnostic=requested(db)
-                            if diagnostic:
-                                work=threading.Thread(target=diagnose,args=(rid,problems),daemon=True)
-                                diagnosticians[rid]=work
-                                work.start()
-                        from .presence import due as probe_due
-                        if (rid not in probes or not probes[rid].is_alive()) and probe_due(lib,rid,target):
+                        from .relay import requested
+                        from .presence import probe_due
+                        from .delivery import due_for_worker
+                        with lib.connect(rid,False) as db:
+                            diagnostic=sidecar and rid not in diagnosticians and requested(db)
+                            probing=(rid not in probes or not probes[rid].is_alive()) and probe_due(db,target,now())
+                            pending=rid not in dispatchers and due_for_worker(db,target)
+                        if diagnostic:
+                            work=threading.Thread(target=diagnose,args=(rid,problems),daemon=True)
+                            diagnosticians[rid]=work
+                            work.start()
+                        if probing:
                             problems.pop("probe",None)
                             probes[rid]=threading.Thread(target=inspect_activity,args=(rid,target),daemon=True)
                             probes[rid].start()
                         if sidecar:
                             # Neither a slow metadata lookup nor a blocked native
                             # send should suspend the heartbeat or another room.
-                            if rid not in dispatchers:
-                                from .delivery import due_for_worker
-                                with lib.connect(rid,False) as db:
-                                    pending=due_for_worker(db,"agy")
-                                if pending:
-                                    work=threading.Thread(target=send_queued,args=(rid,problems),daemon=True)
-                                    dispatchers[rid]=work
-                                    work.start()
+                            if pending:
+                                work=threading.Thread(target=send_queued,args=(rid,problems),daemon=True)
+                                dispatchers[rid]=work
+                                work.start()
                             continue
-                        deliver(lib,rid,target)
+                        if pending:
+                            deliver(lib,rid,target)
                         if not sidecar and tick%5==0 and (rid not in recovery or not recovery[rid].is_alive()):
                             with lib.connect(rid,False) as db:
                                 due=scalar(db,"SELECT 1 FROM outbox o JOIN meta m ON m.key='resume:'||o.id "

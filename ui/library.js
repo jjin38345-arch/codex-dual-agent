@@ -24,19 +24,22 @@ function renderLibrary(reset=false){
   const nav='<div class="section-head library-head"><div class="sectiontabs">'+Object.keys(resources).map(resourceAction).join('')+'</div>'+
     (p.section==='decisions'&&room.state==='active'?lineButton('decide','','记录决策','plus'):'')+'</div>';
   const toolbar='<form id="libraryForm"><input type="search" placeholder="搜索'+resources[p.section]+'" aria-label="搜索资料" id="libraryQuery" value="'+esc(s.query)+'">'+
+    (p.section==='files'?'<label><input id="pendingOnly" type="checkbox" '+(s.pendingOnly?'checked':'')+'>仅待交接</label>':'')+
     (p.section==='decisions'?'<label><input id="withdrawn" type="checkbox" '+(s.withdrawn?'checked':'')+'>含已撤回</label>':'')+
     btn('libraryQuery','搜索')+'</form>';
   const info='<div class="record-count"><small>共 '+p.total+' 项</small>'+
     (s.task?btn('clearFilter','任务 '+s.task+' ×','','link'):'')+'</div>';
-  const blank=p.section==='evidence'?'暂无原件索引':p.section==='files'?'暂无登记文件':'暂无项目决策';
+  const blank=p.section==='evidence'?'暂无原件索引':p.section==='files'?(s.pendingOnly?'没有待交接文件':'暂无登记文件'):'暂无项目决策';
   paint($('view'),'<div class="materials">'+nav+'<section class="card">'+toolbar+info+(content||empty(s.query||s.task?'没有符合条件的记录':blank))+
     pageControls(p.offset,p.total,p.pageSize,'libraryOffset')+'</section></div>',{reset});
   $('libraryForm').onsubmit=e=>{e.preventDefault();searchAssets().catch(report)};
   if($('withdrawn'))$('withdrawn').onchange=()=>searchAssets().catch(report);
+  if($('pendingOnly'))$('pendingOnly').onchange=()=>searchAssets().catch(report);
 }
 async function searchAssets(){
   projectState.query=$('libraryQuery').value.trim();
   projectState.withdrawn=!!$('withdrawn')?.checked;
+  projectState.pendingOnly=!!$('pendingOnly')?.checked;
   projectState.offset=0;
   return refresh(false,true);
 }

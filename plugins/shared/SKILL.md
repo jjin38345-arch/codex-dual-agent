@@ -25,5 +25,6 @@ description: 用户明确要求配对、在已配对聊天中协作或收到有�
 ## 工作区
 
 - 仅聊天不授权文件，只读不写入。写前 room_claim claim，按相对路径单写入，保留 base。运行中的明确步骤由后台按活动续期，不定时调用 renew、inspect 或重复领取来保活。仅在实际编辑或交接遇到过期、冲突时核验现状，过期需重新领取。未修改用 release，commit 提供 base、实际 SHA-256 和 draft。按要求使用修订副本，Office 优先副本。跨目录 sync 仅限交接清单。冲突保留双方版本，不绕过文件保护。
-- 多文件优先 batch，同一 task、rev、epoch 下 items 每批最多 100 项，明确 action、path 和所需基线，可标注 source、generated 或 archive。仅重试失败项。移走用 reconcile 核对 base、movedTo。用户已同意删除且文件缺失时传 missing=true 与 note，仅核对不删除。
+- 多文件用 batch，同一 task、rev、epoch 下每批最多 100 项，明确相对 path 和所需基线。移走用 reconcile 核对 base、movedTo。用户已同意删除且文件缺失时传 missing=true 与 note，仅核对不删除。提交受阻用 room_claim preflight 查看阻塞文件，按 nextOffset 续查，只处理异常项。
+- 长任务生成物优先 room_claim stage，items 列出 path，已有文件须附核实过的 base。仅在返回的 folder 下按原相对路径生成成功预留的文件。生成脚本结束时将 [{"path":"相对路径","hash":"小写 SHA-256"}] 写入返回的 manifest，按清单原始字节计算 SHA-256。用 publish 提交 bundle 和清单 hash。两次操作各用独立 requestId，响应不明只复用原编号，修改后再交用新编号。仅发布到本端，冲突保留两份，勿凭超时覆盖或重跑。
 - 仅当 room_context 返回 desktopProject 且用户选择自动关联时，用宿主 list_projects、list_threads 核对唯一目录、原名和未分组聊天编号，再 move_thread_to_project 并读回确认。有歧义或已有归属不移动，不修改原生文件。

@@ -110,7 +110,9 @@ def route(db, folder, actor, name, a, conflicts=(), visibility=None):
     if name == "room_search":
         if a.get("evidence"):
             return evidence_info(db, a["evidence"])
-        return {"events":search(db,a,visibility)}
+        summary={}
+        events=search(db,a,visibility,summary=summary if actor==PANEL else None)
+        return {"events":events,**summary}
     if name == "room_send":
         return send(db,actor,a)
     if name in ("room_task","room_report"):
@@ -169,16 +171,16 @@ def route(db, folder, actor, name, a, conflicts=(), visibility=None):
 
 def operate(lib,rid,actor,name,a):
     if name=="room_claim" and actor in SIDES:
-        from .batches import entries,guarded_paths
+        from .batches import guarded_paths
+        from .generated import paths_for_lock
         from .host import owner
         from .base import home
-        items=entries(a)
         conflicts=set()
         with owner(home()/"file-ownership.lock"):
             with lib.connect(rid,False) as db:
                 need(a.get("ref")==scalar(db,"SELECT ref FROM peers WHERE side=?",actor),
                      "协作凭据已变化，未执行文件操作。请用当前原聊天的插件提示读取 room_context，核对任务版本再继续。")
-                candidates=guarded_paths(db,items)
+                candidates=guarded_paths(db,paths_for_lock(db,actor,a))
             if candidates:
                 for item in lib.list():
                     if item["id"]==rid:
@@ -272,6 +274,7 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
             if name in ("room_task","room_report") and a.get("action")=="start":
                 bind(db,actor,a["task"])
             elif name=="room_claim" and (a.get("action","claim")=="claim" or
+                    (a.get("action")=="stage" and result.get("succeeded")) or
                     any(i.get("ok") and i.get("action")=="claim" for i in result.get("items",[]))):
                 bind(db,actor,a["task"])
             elif name=="room_context" and result.get("recover"):
@@ -284,7 +287,7 @@ def execute_op(lib, rid, actor, name, a, conflicts=()):
             db.execute("INSERT INTO requests VALUES(?,?,?)",(key,sig,dumps(result)))
     if name == "room_control" and a.get("action") == "unbind":
         lib.retire(rid)
-    if mutation or name=="room_context":
+    if (mutation or name=="room_context") and not (name=="room_claim" and a.get("action") in ("inspect","preflight")):
         checkpoint(lib,rid)
     return result
 
@@ -503,7 +506,7 @@ def panel(lib, name, a):
     if name in ("workbench","roomRoute","roomView","libraryPage"):
         from . import workbench
         if name=="workbench":
-            return workbench.board(lib)
+            return workbench.board(lib,a.get("ifMatch"))
         if name=="roomRoute":
             return workbench.route(lib,a)
         return workbench.project(lib,name,a)

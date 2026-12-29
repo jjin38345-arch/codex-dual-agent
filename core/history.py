@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import threading
 from contextlib import closing
-from . import adapters, background
+from . import adapters, background, volumes
 from .base import (Problem, dumps, get, need, now, one, put, rows, scalar, scrub, timestamp)
 from .store import emit, current_seq
 
@@ -32,7 +32,7 @@ def accept(db, side, ref, *, receipt=False):
     return row["state"] not in ("expired", "waiting")
 
 
-def ingest(db, side, record, *, full=True, via="log", partial=False, archive=False):
+def ingest(db, side, record, *, full=True, via="log", partial=False, archive=False, immutable=False):
     if not record:
         return
     role, text, origin, at = record
@@ -50,6 +50,8 @@ def ingest(db, side, record, *, full=True, via="log", partial=False, archive=Fal
     previous = one(db,"SELECT seq,at,text,detail FROM events WHERE source=? AND origin=? AND current=1",side,origin)
     if previous and side=="codex":
         prior=json.loads(previous["detail"])
+        if immutable and (at<=previous["at"] or previous["text"]==scrub(text)):
+            return previous["seq"]
         if prior.get("via")=="App Server" and via=="rollout" and previous["text"]==scrub(text):
             db.execute("UPDATE events SET at=?,detail=? WHERE seq=?",
                        (at,dumps({**prior,"via":"rollout"}),previous["seq"]))
@@ -100,13 +102,8 @@ def scan(db, side, path, profile, *, archive=False, activity=None, samples=None)
     need(path.resolve()==path and path.stat().st_nlink==1,"日志位置发生变化")
     with path.open("rb") as f:
         if not is_agy:
-            try:
-                header=json.loads(f.readline(4*1024*1024))
-            except (ValueError, UnicodeError):
-                raise Problem("日志开头不完整")
             session=scalar(db,"SELECT session FROM peers WHERE side='codex'")
-            need(isinstance(header,dict) and header.get("type")=="session_meta"
-                 and (header.get("payload") or {}).get("id")==session,"日志会话编号不匹配")
+            need(volumes.header(f)==session,"日志会话编号不匹配")
         if old and old["offset"] <= path.stat().st_size and marker(f, old["offset"]) == old["mark"]:
             pos, count, last = old["offset"], old["line"], old["last_step"]
             gaps = json.loads(old["gaps"])
@@ -177,10 +174,15 @@ def scan(db, side, path, profile, *, archive=False, activity=None, samples=None)
 
 
 def import_pages(db, pages):
+    session=scalar(db,"SELECT session FROM peers WHERE side='codex'")
     cursor = None
     step = 0
     for page in pages:
+        need(isinstance(page,dict) and page.get("threadId",session)==session
+             and isinstance(page.get("data"),list),"宿主历史页身份或格式不匹配")
         for turn in page.get("data", []):
+            need(isinstance(turn,dict) and turn.get("threadId",session)==session and
+                 isinstance(turn.get("items"),list),"宿主回合身份或格式不匹配")
             for i, item in enumerate(turn.get("items", [])):
                 step += 1
                 when = item.get("createdAt") or turn.get("startedAt") or turn.get("completedAt")
@@ -192,10 +194,24 @@ def import_pages(db, pages):
 
 
 def file_signature(paths):
-    return [[str(p), p.stat().st_size, p.stat().st_mtime_ns] for p in paths]
+    result=[]
+    for p in paths:
+        st=p.stat()
+        result.append([str(p),st.st_size,st.st_mtime_ns])
+    return result
 
 
-def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=False):
+def unchanged(hint,root):
+    """Fast negative check for one background worker. Never used to authorize an operation."""
+    if not hint or hint["root"]!=root or not 0<=hint["until"]-now()<=30:
+        return False
+    try:
+        return file_signature(hint["paths"])==hint["signature"]
+    except OSError:
+        return False
+
+
+def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=False, hint=None):
     """Network-free. RPC runs outside transactions and only on initial attach / explicit refresh."""
     lock = _LOCKS.setdefault((rid, side), threading.Lock())
     if not lock.acquire(blocking=False):
@@ -211,7 +227,8 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
             signature = get(db, side + ":sig", [])
             cursor = get(db, "api_cursor")
             api_at = get(db, "api_at", 0)
-            upgrade = not get(db,side+":volumes",False)
+            coverage=get(db,side+":volumes",{}) or {}
+            upgrade = not coverage
             previous = get(db,"api_signature",[])
         discovered = force or upgrade or now() - last_discovery > 30 or not all(p.is_file() for p in paths)
         if discovered:
@@ -219,8 +236,35 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
         sig = file_signature(paths)
         use_api = side == "codex" and native and not from_hook and (
             force or not api_at or ((not paths or previous!=sig) and now()-api_at>120))
-        if not force and sig == signature and not discovered and not use_api:
+        def remember():
+            if hint is not None:
+                hint.update(paths=paths,signature=sig,root=lib.root,
+                            until=now()+28 if discovered else min(now()+28,last_discovery+30))
+
+        if (not force and not upgrade and sig==signature and not use_api and
+                (not discovered or coverage.get("verified")==coverage.get("found")==len(paths))):
+            if discovered:
+                with lib.connect(rid) as db:
+                    fresh=get(db,"room")
+                    if fresh["epoch"]!=room["epoch"] or fresh["state"]!=room["state"]:
+                        return {"state":fresh["state"]}
+                    put(db,side+":discover",now())
+            remember()
             return {"unchanged": True}
+        # Never decompress an immutable segment on the synchronous host hook.
+        archived=[p for p in paths if side=="codex" and volumes.compressed(p)]
+        prepared={}
+        if archived:
+            with lib.connect(rid,False) as db:
+                old={row["path"]:row for row in rows(db,"SELECT * FROM cursors WHERE mark LIKE 'compressed-%'")}
+            for path in archived:
+                try:
+                    cache=old.get(str(path))
+                    if from_hook and (not cache or cache["mark"]!=volumes.signature(path,peer["session"])):
+                        raise Problem("等待后台核验压缩分卷")
+                    prepared[path]=volumes.prepare(path,peer["session"],cache)
+                except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError) as exc:
+                    prepared[path]=exc if isinstance(exc,Problem) else Problem(volumes.CORRUPT)
         pages, fallback = [], ""
         if use_api:
             try:
@@ -242,8 +286,18 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
             before = current_seq(db)
             profile = {}
             if pages:
-                import_pages(db, pages)
+                db.execute("SAVEPOINT host_pages")
+                try:
+                    import_pages(db, pages)
+                except (ValueError,KeyError,TypeError,AttributeError,RecursionError):
+                    db.execute("ROLLBACK TO host_pages")
+                    pages=[]
+                    put(db,"api_fallback","宿主历史未通过核验，已保留本地记录")
+                    put(db,"api_signature",[])
+                finally:
+                    db.execute("RELEASE host_pages")
             gaps = []
+            problems = []
             verified=0
             activity={}
             samples=[]
@@ -253,13 +307,20 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                     volume={}
                     events={}
                     tail=[]
-                    missing=scan(db,side,p,volume,archive=archive or upgrade,activity=events,samples=tail)
+                    if p in prepared:
+                        if isinstance(prepared[p],Problem):
+                            raise prepared[p]
+                        missing=volumes.merge(db,p,peer["session"],prepared[p])
+                    else:
+                        missing=scan(db,side,p,volume,archive=archive or upgrade,activity=events,samples=tail)
                 except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
                     db.execute("ROLLBACK TO volume")
                     db.execute("RELEASE volume")
-                    if len(paths)==1 and isinstance(exc,Problem):
+                    if len(paths)==1 and p not in prepared and isinstance(exc,Problem):
                         raise
-                    gaps.append(f"分卷 {idx+1} 无法核验，已跳过")
+                    reason=str(exc) if isinstance(exc,Problem) else "无法核验，已跳过"
+                    problems.append(reason)
+                    gaps.append(f"分卷 {idx+1} {reason}")
                     continue
                 db.execute("RELEASE volume")
                 samples.extend(tail)
@@ -269,7 +330,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                     activity=events
                 if idx == 0 or side == "codex":
                     gaps.extend(missing)
-            put(db,side+":volumes",{"found":len(paths),"verified":verified})
+            put(db,side+":volumes",{"found":len(paths),"verified":verified,"compressed":len(archived)})
             changed=background.record(db,side,samples,before) if samples else False
             if activity:
                 if activity["at"]>=get(db,"observed:"+side,{}).get("at",0):
@@ -282,12 +343,12 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
                 info = adapters.model_profile(side, profile["model"], profile.get("effort"), profile.get("policy"), prev)
                 db.execute("UPDATE peers SET profile=?,model=? WHERE side=?",
                            (dumps(info), profile["model"], side))
-            put(db, side + ":sig", sig if verified==len(paths) else [])
+            put(db, side + ":sig", [] if from_hook and problems else sig)
             adapter = ("完整日志 + 增量" if any(p.name == "transcript_full.jsonl" for p in paths) else "短日志") if side == "agy" else (
                 "本地 rollout" if get(db,"api_fallback") or not get(db,"api_at") else "App Server + 本地增量")
             problem = get(db, "api_fallback", "") if side == "codex" else ""
             if paths and verified<len(paths):
-                problem="部分日志尚未核验，已保留原记录"
+                problem="部分日志尚未核验，已保留原记录。"+(problems[0] if problems else "")
             if not paths and not pages:
                 problem = "未找到可读的已配对聊天，等待客户端"
                 adapter = "等待连接"
@@ -306,6 +367,7 @@ def sync(lib, rid, side, *, force=False, native=True, from_hook=False, archive=F
         if changed:
             from .context import checkpoint
             checkpoint(lib,rid)
+        remember()
         return result
     finally:
         lock.release()

@@ -12,6 +12,9 @@ function keepView(){
 }
 function beginNavigation(id,next,options={}){
   keepView();
+  const oldWatch=watchController;
+  watchController=null;
+  oldWatch?.abort();
   closeSpaceMenu();hideDrawer();
   if($('dialog').open)$('dialog').close();
   clearTimeout(toastTimer);$('toast').hidden=true;
@@ -21,7 +24,7 @@ function beginNavigation(id,next,options={}){
   const old=savedViews.get(viewKey(rid,selected?.epoch,tab));
   projectState={section:'files',offset:0,query:'',task:'',step:'',...old,...options};
   if(options.section||options.task){projectState.scroll=0;projectState.offset=0;projectState.query=''}
-  if(options.section)projectState.task=options.task||'';
+  if(options.section){projectState.task=options.task||'';projectState.pendingOnly=!!options.pendingOnly}
   if(options.task)projectState.step=options.task;
   if(id)archived=selected?.state==='archived';
   restoreDraft();
@@ -133,8 +136,8 @@ async function refresh(bottom=false,reset=false){
   const current=space(rid);
   if(!current)return home();
   const epoch=room?.epoch??current.epoch;
-  const {task,offset,section,withdrawn,query}=projectState;
-  const args={epoch,view:tab,task,offset,section,withdrawn,query};
+  const {task,offset,section,withdrawn,query,pendingOnly}=projectState;
+  const args={epoch,view:tab,task,offset,section,withdrawn,query,pendingOnly};
   let snap;
   try{snap=await api('roomView',args)}
   catch(e){
@@ -255,6 +258,7 @@ async function action(op,key){
   if(op==='history'||op==='related')return beginSearch(key||'');
   if(op==='endSearch')return endSearch();
   if(op==='chat'||op==='tasks')return viewTab(op);
+  if(op==='pendingFiles')return viewTab('library',{section:'files',task:key,pendingOnly:true});
   if(op==='libraryTab'||op==='taskFiles'||op==='decisions'){
     return viewTab('library',{section:op==='decisions'?'decisions':op==='taskFiles'?'files':key,task:op==='taskFiles'?key:''});
   }
@@ -426,6 +430,7 @@ async function action(op,key){
   }
   if(op==='decide')return dialog('新增项目决策',area('记录双方需要遵循的选择与限制','text'),'保存',a=>mutate('room_control',{action:'decision',...a}));
   if(op==='invalidate')return dialog('撤回项目决策','<p>保留记录，恢复上下文时不再引用该决策。</p>','撤回',()=>mutate('room_control',{action:'invalidate',decision:Number(key)}));
+  if(op==='showFileHistory'){$('fileHistory').checked=true;return historyPage()}
   if(op==='more'||op==='back')return historyPage(Math.max(0,historyIndex+(op==='more'?1:-1)));
   if(op==='read')return showText(key);
   if(op==='part'){const [seq,off]=key.split(':');return showText(seq,Number(off))}
@@ -480,7 +485,7 @@ function updateBoard(){
   loadSpaces().then(()=>{if(rid&&!available(rid))return home()}).catch(report);
 }
 window.addEventListener('focus',updateBoard);
-setInterval(updateBoard,12000);
+setInterval(updateBoard,15000);
 async function boot(){
   const fragment=new URLSearchParams(loc.hash.slice(1));
   const ticket=fragment.get('ticket');

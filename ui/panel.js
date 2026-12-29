@@ -83,6 +83,7 @@ function recovered(){
 function failedRequest(expired=false){
   return Object.assign(new Error(expired?'面板授权已过期。':'连接中断，请核对操作结果。'),{connection:true,expired});
 }
+let watchController;
 async function transport(path,params,manual){
   const action=path.slice(5);
   if(window.dualEmbed)return window.dualEmbed(action,params,manual);
@@ -91,23 +92,26 @@ async function transport(path,params,manual){
   if(sidecarToken&&!window.sidecar?.fetch)headers['X-Sidecar-Token']=sidecarToken;
   const call=window.sidecar?.fetch?.bind(window.sidecar)||window.fetch.bind(window);
   const controller=new AbortController();
+  if(action==='watch')watchController=controller;
+  let cancelled=false;
+  if(action==='watch')controller.signal.addEventListener('abort',()=>{cancelled=watchController!==controller},{once:true});
   const ms=['storageApply','backupConfigure','backupClean'].includes(action)?1800000:
       ['watch','list','pairLink','snapshot'].includes(action)?30000:120000;
   const timer=setTimeout(()=>controller.abort(),ms);
   try{
     let result;
     try{result=await call(path,{method:'POST',headers,body:JSON.stringify(params),signal:controller.signal})}
-    catch{throw failedRequest()}
+    catch{if(cancelled)throw stale();throw failedRequest()}
     if(result.status===401||result.status===403||result.status===410)throw failedRequest(true);
     if([502,503,504].includes(result.status))throw failedRequest();
     let data;
-    try{data=await result.json()}catch{throw failedRequest()}
+    try{data=await result.json()}catch{if(cancelled)throw stale();throw failedRequest()}
     if(!result.ok){
       if(data.code==='panel_expired'||path==='/exchange')throw failedRequest(true);
       throw new Error(data.error||'无法获取面板数据');
     }
     return data;
-  }finally{clearTimeout(timer)}
+  }finally{if(watchController===controller)watchController=null;clearTimeout(timer)}
 }
 const endpoint=async(path,params={},manual=false)=>{
   const start=sessionGeneration;
@@ -116,7 +120,7 @@ const endpoint=async(path,params={},manual=false)=>{
     if(offline&&start===sessionGeneration&&path==='/api/list')recovered();
     return data;
   }catch(err){
-    if(start===sessionGeneration)showOffline(err);
+    if(!err.stale&&start===sessionGeneration)showOffline(err);
     if(err.connection&&!readonlyCalls.has(path.slice(5))&&path!=='/exchange')
       throw new Error('响应中断，未自动重试。请先核对结果，再决定是否提交。');
     throw err;
@@ -276,7 +280,7 @@ function peerView(p){
   const gaps=p.gaps.map(g=>Array.isArray(g)?g.join('–'):g).join('、');
   return '<div class="peer">'+avatar(p.side)+'<div><strong>'+names[p.side]+'</strong><span class="dot '+(recent?'':'idle')+'"></span><small>'+
     esc(p.model||'等待模型上报')+'</small><small>'+p.synced+' 条 · 已取至 #'+p.read_seq+'</small>'+
-    '<small>最近原文　'+dt(p.lastVisible)+'</small><small>已核对 '+(p.volumes?.verified||0)+' / '+(p.volumes?.found||0)+' 份日志 · 待续读 '+(p.pendingContext||0)+'</small>'+
+    '<small>最近原文　'+dt(p.lastVisible)+'</small><small>已核对 '+(p.volumes?.verified||0)+' / '+(p.volumes?.found||0)+' 份日志'+(p.volumes?.compressed?'（含 '+p.volumes.compressed+' 份压缩卷）':'')+' · 待续读 '+(p.pendingContext||0)+'</small>'+
     '<small>最近钩子　'+dt(p.hook_seen)+'</small></div></div>'+
     (gaps?'<details class="log-gaps"><summary>日志提示 · '+p.gaps.length+' 项</summary><p>步骤编号不连续或内容截断，不能据此判断配对失败。</p>'+esc(gaps)+'</details>':'');
 }

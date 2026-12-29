@@ -1,6 +1,6 @@
 'use strict';
 // Archive text is data. No raw HTML, scripts, image loads or links into a native client.
-let historyRun=0;
+let historyRun=0,foldedFiles=0,historyMore=false;
 const previousDrafts=new Map();
 const chatIdentity=()=>room.peers.map(p=>p.side+'/'+p.session).sort().join('|');
 function retireDraft(key){
@@ -30,16 +30,9 @@ function recoverDraft(){
 }
 function messageBody(m){
   const text=messageText(m);
-  const wrapped=text.match(/^\s*<send_user_message_question_reply>\s*([\s\S]+?)\s*<\/send_user_message_question_reply>\s*$/);
-  if(wrapped){
-    try{
-      const answers=JSON.parse(wrapped[1]);
-      if(Array.isArray(answers)&&answers.every(x=>typeof x?.answer==='string')){
-        return answers.map(x=>'<div class="answer"><small>'+esc(x.question)+'</small>'+esc(x.answer)+'</div>').join('');
-      }
-    }catch{}
-  }
   const preview=text.length>600||text.split('\n').length>16?excerpt(text,400):text;
+  if(m.kind==='user'&&preview.startsWith('问答记录（仅供参考）\n'))
+    return '<div class="answer">'+esc(preview.split('\n').slice(1).join('\n')).replace(/^问 · (.*)$/gm,'<small>$1</small>').replace(/^答 · /gm,'')+'</div>';
   return esc(preview).replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
     .replace(/\x60([^\x60\n]+)\x60/g,'<code>$1</code>');
 }
@@ -76,12 +69,13 @@ function renderChat(reset=false,bottom=false){
   const node=$('view');
   const nearEnd=node.scrollHeight-node.scrollTop-node.clientHeight<65;
   const events=searching?historyRows:room.events;
-  const head=searching?'<div class="section-head"><h3>搜索结果</h3><small>第 '+(historyIndex+1)+' 页</small></div>':
+  const head=searching?'<div class="section-head"><h3>搜索结果</h3><small>第 '+(historyIndex+1)+' 页</small></div>'+
+    (foldedFiles?btn('showFileHistory','已折叠 '+foldedFiles.toLocaleString()+' 条文件操作 · 展开','','link'):''):
     '<div class="chat-tools"><h3>会话记录</h3><div class="actions">'+lineButton('history','','搜索历史','search','link')+
     lineButton('openDeliveries','','投递记录','send','link')+'</div></div>';
   const pagination=searching?'<div class="pager">'+(historyIndex>0?btn('back','上一页'):'')+
-    (events.length===40?btn('more','下一页'):'')+'</div>':'';
-  const body=events.length?events.map(eventCard).join(''):empty(searching?'没有符合条件的记录':'这里会显示两端共享的可见消息。');
+    (historyMore?btn('more','下一页'):'')+'</div>':'';
+  const body=events.length?events.map(eventCard).join(''):foldedFiles&&searching?'':empty(searching?'没有符合条件的记录':'这里会显示两端共享的可见消息。');
   $('filters').hidden=!searching;
   $('compose').hidden=searching||room.state!=='active'||!room.connection.bound;
   draftNotice();
@@ -92,14 +86,15 @@ function renderChat(reset=false,bottom=false){
 async function historyPage(index=0){
   const n=++historyRun;
   const start=$('from').value,end=$('to').value;
-  const args={limit:40,pageOffset:index*40,versions:$('revisions').checked,source:$('source').value,timeline:true,
+  const args={limit:41,pageOffset:index*40,versions:$('revisions').checked,source:$('source').value,timeline:true,collapseFiles:!$('fileHistory').checked,
               query:$('query').value.trim(), task:$('filterTask').value.trim()};
   if(start)args.from=new Date(start+'T00:00:00').getTime()/1000;
   if(end)args.to=new Date(end+'T23:59:59').getTime()/1000+.999;
   if(args.to<args.from)return inform('结束日期不能早于开始日期。');
   const result=await api('room_search',args);
   if(n!==historyRun||tab!=='chat'||!projectState.search)return;
-  historyIndex=index;historyRows=result.events;renderChat(true);
+  historyIndex=index;historyMore=result.events.length>40;foldedFiles=result.folded||0;
+  historyRows=result.events.slice(0,40);renderChat(true);
 }
 async function beginSearch(task=''){
   if(tab!=='chat')await viewTab('chat');
@@ -107,6 +102,8 @@ async function beginSearch(task=''){
   projectState.search=true;
   $('filterTask').value=task;
   $('query').value='';$('source').value='';$('to').value='';$('from').value='';$('revisions').checked=false;
+  $('fileHistory').checked=false;
+  $('fileHistory').onchange=()=>historyPage().catch(report);
   $('filters').hidden=false;
   $('query').focus();
   return historyPage();

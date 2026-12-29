@@ -34,21 +34,28 @@ def summary(db):
             "archivedAt":flags.get("archivedAt"),"revision":flags.get("revision",0)}
 
 
-def catalog(lib):
+def catalog(lib, enrich=None):
     result=[]
-    for index in lib.list(True):
-        try:
-            with lib.connect(index["id"],False) as db:
-                result.append(summary(db))
-        except (OSError,sqlite3.Error,Problem):
-            # A single offline space must not hide healthy ones.
-            result.append({**index,"state":"offline","active":False,"updated":index["created"],
-                           "pinned":False,"unread":False})
-    with database(lib.index,write=False) as db:
+    # A summary and its workbench fields must come from one room snapshot. Native
+    # addresses are needed only for validation; never return them, even on failure.
+    with database(lib.index,write=False,existing=True) as db:
+        indexes=rows(db,"SELECT id,name,created,active,codex,agy FROM rooms ORDER BY created DESC")
         if scalar(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='pending_deletion'"):
             for item in rows(db,"SELECT id,name,created FROM pending_deletion"):
                 result.append({**item,"state":"deleting","active":False,"updated":item["created"],
                                "pinned":False,"unread":False,"revision":0,"epoch":0})
+    for index in indexes:
+        try:
+            with lib.connect(index["id"],False) as db:
+                item=summary(db)
+                if enrich and item["active"]:
+                    item.update(enrich(db,index))
+                result.append(item)
+        except (OSError,sqlite3.Error,Problem):
+            # A single offline space must not hide healthy ones.
+            result.append({"id":index["id"],"name":index["name"],"created":index["created"],
+                           "state":"offline","active":False,"updated":index["created"],
+                           "pinned":False,"unread":False,"issues":[]})
     return sorted(result,key=lambda x:(x["pinned"],x["updated"],x["id"]),reverse=True)
 
 

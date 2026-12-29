@@ -1,32 +1,26 @@
-[下载 Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/codex-dual-agent-4.3.8-windows.zip.sha256) · [下载 AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.3.8/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/main/docs/GUIDE.md)
+# Dual Agent v4.4.0
 
-<details>
-<summary>安装与首次配对</summary>
+[Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip) · [SHA-256](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/codex-dual-agent-4.4.0-windows.zip.sha256) · [AI 安装提示词](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.0/Dual-Agent-AI-Install.txt) · [图文指南](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.4.0/docs/GUIDE.md)
 
-### 让 AI 安装
+上方链接在本版正式发布后可用。使用本地交付版时，从同一目录取同版 Windows ZIP 和校验文件。
 
-将这段话发给能在本机执行命令的助手。下面的提示词会选择最新正式版。需要固定安装 v4.3.8 时，请指定上面的 ZIP。
+### 安装
+
+Windows 需安装 Codex、Antigravity、`agy` 和 Python 3.10+。核对 Windows ZIP 的 SHA-256，解压并双击 `Install.cmd`。也可以让能在本机运行命令的助手安装。
 
 ```text
-请在这台 Windows 电脑上为 Codex 和 Antigravity 安装 Dual Agent。
+请在本机 Windows 上为 Codex 和 Antigravity 安装 Dual Agent。
 项目地址 https://github.com/jjin38345-arch/codex-dual-agent
-阅读 AI_SETUP.md，下载最新正式版的 Windows ZIP，核对 SHA-256 后用随包安装器安装。
-保留已有聊天、数据和其他插件，不替我信任钩子、配对或发消息。
-完成后核对插件版本，告诉我如何打开协作中心、还需手动完成哪些步骤。
+先读 AI_SETUP.md。优先使用我指定的本地 Windows ZIP 和同版 SHA-256 校验文件。没有指定时，从项目的最新正式版获取，不降级。
+先核对来源、校验值和现有安装，检查未完成的操作。有任务运行、待发消息或未交接文件时，保留原状并告诉我。
+用随包安装器完成备份和安装。保留配对、历史、其他插件及原生设置，不代我信任钩子，不发测试消息。
+运行本机诊断，分别报告版本、工具发现和实际连接状态，说明还需我做的重载步骤。
 ```
 
-### 手动安装
+### 使用
 
-1. 在 Windows 上安装两个桌面客户端，确认 Python 3.10+ 和 `agy` 可用。安装器会自动查找 Codex。
-2. 核对 Windows ZIP 的 SHA-256，解压后双击 `Install.cmd`。下方的 source 包供开发使用。
-3. 重新加载两个插件，在 Codex 桌面端「设置 → 钩子」审阅双向协作插件。
+重新加载两端插件，在 Codex 桌面端 **设置 → 钩子 → 双向协作** 审阅变更。在 **Antigravity 左侧栏 → 协作中心** 点 **新建共享会话**，选项目并核对权限。填好首个任务，或在看到 **已配对** 后再从任一端发起协作。已有配对无需重建。
 
-### 开始协作
+**收不到消息时**，在工作台点「需要核对」，或打开项目的「配对与权限 → 检测配对」。只有接收端待确认空闲、原聊天已经空闲且没有同一提醒在排队，才选「核对待办」并允许投递一次。
 
-1. 直接点击 Antigravity 左侧栏的 **协作中心**，选择 **新建共享会话**。
-2. 选项目、填名称，在 **首个任务** 中填写共同目标，确认共享范围并配对。也可以留空，之后从聊天发起。
-3. 看到 **已配对** 就可以关闭面板。如果填写了首个任务，配对成功后会自动启动。日常只需在任一已配对聊天里要求双方协作。
-
-</details>
-
-[更多协作提示词](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.8/docs/PROMPTS.md) · [更新记录](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.3.8/CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/codex-dual-agent/issues)
+[更新记录](https://github.com/jjin38345-arch/codex-dual-agent/blob/v4.4.0/CHANGELOG.md) · [反馈问题](https://github.com/jjin38345-arch/codex-dual-agent/issues)

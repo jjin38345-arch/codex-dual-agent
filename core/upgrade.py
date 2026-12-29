@@ -85,7 +85,8 @@ def snapshot_guard(data,backup,*,plugin_only=False):
     except FileExistsError:
         raise Problem("共享库被占用，请稍后再试") from None
     try:
-        check=patch_in_use if plugin_only else busy
+        def check(current):
+            return patch_in_use(current) or (not plugin_only and busy(current))
         need(not check(lib),"请等待任务和文件操作结束")
         from .backups import create
         from .host import owner

@@ -40,7 +40,34 @@ def current_seq(db):
     return scalar(db, "SELECT coalesce(max(seq),0) FROM events")
 
 
-def search(db, args, visibility=None):
+_QA_OPEN="<send_user_message_question_reply>"
+_QA_CLOSE="</send_user_message_question_reply>"
+
+
+def answer_text(text):
+    """Render only the visible answers. Never replace the original searchable record."""
+    if not text.startswith(_QA_OPEN) or not text.endswith(_QA_CLOSE):
+        return text
+    try:
+        pairs=json.loads(text[len(_QA_OPEN):-len(_QA_CLOSE)])
+        if isinstance(pairs,list) and pairs and all(isinstance(x,dict) and isinstance(x.get("answer"),str)
+                and isinstance(x.get("question",""),str) for x in pairs):
+            return "问答记录（仅供参考）\n"+"\n".join(
+                ("问 · "+x["question"]+"\n" if x.get("question") else "")+"答 · "+x["answer"] for x in pairs)
+    except (ValueError,RecursionError):
+        pass
+    return text
+
+
+def read_field(db,visibility=None,*,raw=False):
+    field="text"
+    if not raw:
+        db.create_function("answer_text",1,answer_text,deterministic=True)
+        field="(CASE WHEN kind='user' AND text GLOB '<send_user_message_question_reply>*' THEN answer_text(text) ELSE text END)"
+    return "review_text("+field+")" if visibility and visibility.tasks else field
+
+
+def search(db, args, visibility=None, *, summary=None):
     query = str(args.get("query") or "").strip()[:500]
     terms, params = [], []
     if visibility and visibility.tasks:
@@ -61,6 +88,10 @@ def search(db, args, visibility=None):
         if args.get(name) is not None and args.get(name) != "":
             terms.append(clause)
             params.append(args[name])
+    if summary is not None and args.get("collapseFiles") and not (query or args.get("seq") or args.get("kind")):
+        same=" AND ".join([*terms,"kind IN ('file','claim')"])
+        summary["folded"]=scalar(db,"SELECT count(*) FROM events WHERE "+same,*params)
+        terms.append("kind NOT IN ('file','claim')")
     order = "seq ASC" if args.get("after") else "seq DESC"
     if args.get("timeline"):
         order = "at DESC,seq DESC"
@@ -69,7 +100,8 @@ def search(db, args, visibility=None):
     offset = max(0, int(args.get("pageOffset") or 0))
     start = max(0, int(args.get("offset") or 0))
     length = min(max(100, int(args.get("length") or (8000 if args.get("seq") else 500))), 32000)
-    value = "review_text(text)" if visibility and visibility.tasks else "text"
+    raw=bool(args.get("seq") and (not visibility or visibility.actor=="panel"))
+    value=read_field(db,visibility,raw=raw)
     fields = f"seq,at,source,kind,task,origin,revision,current,detail,length({value}) AS size,substr({value},?,?) AS text"
     result = rows(db, f"SELECT {fields} FROM events{where} ORDER BY {order} LIMIT ? OFFSET ?",
                   start + 1, length, *params, limit, offset)

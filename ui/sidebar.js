@@ -63,8 +63,8 @@ const address=r=>({room:r.id,epoch:r.epoch,revision:r.revision});
 const changeSpace=(r,action,data={})=>api('spaceChange',{...address(r),action,...data});
 async function loadSpaces(){
   const seq=++fetchCount;
-  const data=await endpoint('/api/workbench');
-  if(seq!==fetchCount)return;
+  const data=await endpoint('/api/workbench',lib?.signature?{ifMatch:lib.signature}:{});
+  if(seq!==fetchCount||data.unchanged)return;
   lib=data;
   if(!lib.spaceMenu)throw new Error('请重新加载新版 Dual Agent。');
   $('version').textContent='v'+lib.version;

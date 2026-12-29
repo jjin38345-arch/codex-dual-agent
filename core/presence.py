@@ -66,7 +66,7 @@ def explicit_activity(info,side,uid):
     return "unknown"
 
 
-def _due(db,side,t):
+def probe_due(db,side,t):
     """Three metadata-only attempts for the head of a real waiting batch."""
     from .delivery import outstanding
     meta=get(db,"room")
@@ -97,14 +97,14 @@ def _due(db,side,t):
 
 def due(lib,rid,side):
     with lib.connect(rid,False) as db:
-        return bool(_due(db,side,now()))
+        return bool(probe_due(db,side,now()))
 
 
 def probe(lib,rid,side):
     """A responding plugin is not evidence of an idle model."""
     start=now()
     with lib.connect(rid) as db:
-        job=_due(db,side,start)
+        job=probe_due(db,side,start)
         if not job:
             return
         epoch,seq,n=job
