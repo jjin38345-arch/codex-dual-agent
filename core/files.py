@@ -256,6 +256,9 @@ def claim(db, folder, actor, a, *, staged=None, reserve=False, compact=False):
                 need(sha == entry["base"] or a.get("base") == sha, "前一租约已过期且文件有变更，请核对版本")
             artifacts(folder, p, sha)
             vid = version(db,rel,tid,actor,sha,"开始编辑")
+            if sha != "-":
+                from .storage import record_origin
+                record_origin(db,vid,dirs[actor],p,a.get("category"))
             db.execute("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                        (rel,tid,actor,meta["epoch"],t["rev"],sha,other,now()+LEASE,vid,"claimed",sha,now()))
             emit(db,actor,"claim","已领取文件 " + rel,task=tid,detail={"category":a.get("category","source")})
@@ -295,6 +298,9 @@ def claim(db, folder, actor, a, *, staged=None, reserve=False, compact=False):
         raise Problem("不支持的文件操作")
     note = body(a.get("note") or ("已提交" if state=="committed" else "释放未修改文件"), 300)
     vid = version(db,rel,tid,actor,sha,note)
+    if sha != "-":
+        from .storage import record_origin
+        record_origin(db,vid,dirs[actor],p,a.get("category"))
     db.execute("UPDATE files SET version=?,state=?,expires=0,hash=?,updated=? WHERE path=?",
                (vid,state,sha,now(),rel))
     emit(db,actor,"file",f"{rel} · {note} · {sha}",task=tid,detail={"category":a.get("category","source")})

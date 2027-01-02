@@ -4,7 +4,7 @@
   <p><strong>把 Codex 和 Antigravity 的两个聊天配成一组，在任一端发起协作。</strong><br>
   双方自主分工、交叉复核，由发起方在原聊天汇总结果。</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip"><strong>下载 Windows 版 v4.4.1</strong></a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip"><strong>下载 Windows 版 v4.4.2</strong></a> ·
     <a href="#ai-安装">AI 安装</a> ·
     <a href="#怎么用">怎么用</a> ·
     <a href="#已配对但对方没收到消息">收不到消息</a> ·
@@ -80,7 +80,7 @@
 
 ### 手动安装
 
-1. 下载 [Windows 安装包](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip) 和 [SHA-256 校验文件](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip.sha256)。[校验通过](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
+1. 下载 [Windows 安装包](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip) 和 [SHA-256 校验文件](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip.sha256)。[校验通过](docs/GUIDE.md#校验下载)后解压，双击 `Install.cmd`。
 2. 重新加载两端插件，在 **Codex 设置 → 钩子 → 双向协作** 审阅钩子。回到 **Antigravity 左侧栏 → 协作中心** 开始配对。
 
 **从旧版升级** 时，先完成进行中的工作和文件交接，再打开 **设置 → 版本与更新** 检查更新。已有配对无需重建。[查看正式版及其他下载](https://github.com/jjin38345-arch/codex-dual-agent/releases/latest)
@@ -115,6 +115,7 @@
 
 ## 数据和用量
 
+- **智能精简**　在 **设置 → 本地存储 → 分析空间** 查看项目和文件类型占用。空闲时自动核对已验收的生成物，只有原件一致且无需交接时才移除会话副本。可关闭自动精简。
 - **存储**　只同步你确认配对的聊天中可见的记录。共享库与备份保存在本机，位置可更改。删除共享会话会保留原生聊天和项目文件。
 - **权限**　两端可分别设为仅聊天、只读或可编辑。文件工具会核对版本和写入权限。直接执行的 Shell 命令仍受原生客户端与系统权限约束。
 - **用量**　保持两个客户端和插件可用。被动同步和连接检查不调用模型。新建聊天、派单及复核可能消耗额度，所选模型会接收任务所需的上下文。

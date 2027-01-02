@@ -368,8 +368,13 @@ def pump(server):
         except (OSError,ValueError):
             return
 
+    upkeep = None
     while not server.done.is_set() and (not sidecar or server.alive()):
         try:
+            if not OFFLINE and not sidecar and tick%300==60 and not (upkeep and upkeep.is_alive()):
+                from .storage import if_due
+                upkeep = threading.Thread(target=if_due, args=(lib,), daemon=True, name="local-storage")
+                upkeep.start()
             if not OFFLINE and not sidecar and tick%300==0:
                 from .updates import check_if_due
                 check_if_due()

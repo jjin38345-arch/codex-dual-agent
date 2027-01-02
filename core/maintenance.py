@@ -184,8 +184,12 @@ def maintenance(lib,name,a):
     if name in ("backupClean","backupConfigure"):
         from .backups import manage
         return manage(lib,name,a)
+    if name in ("storageAnalyze","storageClean","storagePolicy"):
+        from .storage import manage
+        return manage(lib,name,a)
     if name=="storage":
-        return library_info(lib)
+        from .storage import overview
+        return {**library_info(lib),**overview(lib)}
     if name=="storagePreview":
         return storage_preview(lib,a.get("target"))
     if name=="storageApply":

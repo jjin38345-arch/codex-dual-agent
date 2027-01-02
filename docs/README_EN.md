@@ -4,7 +4,7 @@
   <p><strong>Pair a Codex chat with an Antigravity chat. Start a shared task in either one.</strong><br>
   The agents split the work, review each other’s results and report back where you started.</p>
   <p>
-    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip"><strong>Windows v4.4.1</strong></a> ·
+    <a href="https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip"><strong>Windows v4.4.2</strong></a> ·
     <a href="#installation">Install</a> ·
     <a href="#how-it-works">How it works</a> ·
     <a href="#paired-but-no-reply">Delivery help</a> ·
@@ -72,7 +72,7 @@ Leave hook trust and pairing changes to me. Do not send test messages.
 Report installed versions, tool availability, connection status and any reload steps.
 ```
 
-**To install manually**, download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip) and [SHA-256 file](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.1/codex-dual-agent-4.4.1-windows.zip.sha256). [Verify the checksum](GUIDE.md#校验下载), extract the archive and run `Install.cmd`. Reload both plugins and review the Dual Agent hooks in Codex settings.
+**To install manually**, download the [Windows ZIP](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip) and [SHA-256 file](https://github.com/jjin38345-arch/codex-dual-agent/releases/download/v4.4.2/codex-dual-agent-4.4.2-windows.zip.sha256). [Verify the checksum](GUIDE.md#校验下载), extract the archive and run `Install.cmd`. Reload both plugins and review the Dual Agent hooks in Codex settings.
 
 **To upgrade**, finish ongoing work and file handoffs first. Open **设置 → 版本与更新** to check for updates. Existing pairs carry over. [All releases](https://github.com/jjin38345-arch/codex-dual-agent/releases)
 
@@ -117,3 +117,7 @@ Keep both clients and plugins available. Passive sync and connection checks use 
 ---
 
 Dual Agent is an independent [MIT-licensed](../LICENSE) project unaffiliated with OpenAI or Google. Thanks to [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools), [FlClash](https://github.com/concord-net/FlClash) and [cc-switch](https://github.com/farion1231/cc-switch) for design inspiration.
+
+## Local storage
+
+Use Settings → Local storage to review space by project and type. Smart compaction runs when idle and keeps the version, size and SHA-256 for verified project outputs. Turn it off for manual cleanup. A hash cannot recover a changed or deleted file. Upgrade snapshots have separate retention.

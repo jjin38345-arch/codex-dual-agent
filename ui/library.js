@@ -50,6 +50,8 @@ async function versionList(path,offset=0){
   dialog('文件版本','<p class="preserve">'+esc(fileText(path))+'</p>'+
     (data.items.map(v=>'<article class="record"><div class="row"><strong>版本记录 #'+v.id+'</strong><small>'+dt(v.at)+'</small></div>'+
       '<p>'+esc(names[v.owner])+' · '+esc(fileNote(v.note||''))+'</p>'+
+      (v.storage?'<p class="hint">'+esc(({full:'有本地副本',project:'仅保留项目索引，原件需重新核对',removed:'已永久清理，仅保留记录',missing:'未找到副本',unknown:'副本待核实'})[v.storage])+
+        (v.bytes!=null?' · '+bytes(v.bytes):'')+'</p>':'')+
       '<code class="hash">SHA-256　'+esc(v.hash)+'</code>'+(v.task?btn('related','查看相关记录',v.task,'link'):'')+'</article>').join('')||empty('尚无版本记录'))+
     pageControls(data.offset,data.total,data.pageSize,'versionPage'));
 }

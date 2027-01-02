@@ -290,6 +290,7 @@ async function action(op,key){
   }
   if(op==='roots')return editRoom(rid);
   if(op==='group')return settingsPage(key);
+  if(op==='analyzeStorage')return analyzeStorage();
   if(op==='backupSettings'){
     const b=sysInfo.backup;
     dialog('备份设置',folderBox('备份位置','target','选择独立的本地文件夹',true)+

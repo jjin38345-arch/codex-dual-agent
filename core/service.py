@@ -559,7 +559,7 @@ def panel(lib, name, a):
         return remove_legacy(a)
     if name=="configureRoots":
         return configure_roots(lib,rid,a)
-    if name in ("storage","storagePreview","storageApply","backupClean","backupConfigure","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):
+    if name in ("storage","storageAnalyze","storageClean","storagePolicy","storagePreview","storageApply","backupClean","backupConfigure","pickFolder","updates","updateCheck","updatePrefs","updateApply","updateStatus"):
         from .maintenance import maintenance
         return maintenance(lib,name,a)
     if name=="list":

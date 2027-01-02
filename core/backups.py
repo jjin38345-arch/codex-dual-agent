@@ -5,9 +5,9 @@ import re
 import shutil
 import sqlite3
 
-from .base import (agy_home, atomic, codex_home, dumps, fingerprint, home,
-                   need, now, read_json, token)
-from .files import digest
+from .base import (agy_home, atomic, codex_home, database, dumps, fingerprint, get, home,
+                   need, now, put, read_json, token)
+from .files import digest, roots
 from .host import owner
 from .maintenance import folder, relative_files
 from .spaces import regular
@@ -75,8 +75,9 @@ def _write(root,data):
     atomic(root/"catalog.json",dumps({**data,"checksum":fingerprint(dumps(data))}))
 
 
-def _catalog(cfg):
+def _catalog(cfg, *, transition=False):
     root=_root(cfg)
+    need(transition or not (root/"retirement.json").exists(), "存储维护中断，请先用原清单完成核验。")
     if not cfg["id"]:
         need(not root.exists() and not root.is_symlink(),"备份目录已被使用，请选择其他目录。")
         return {"format":FORMAT,"id":"","snapshots":{}}
@@ -97,6 +98,14 @@ def _catalog(cfg):
         for name,h in s["hashes"].items():
             _safe_path(name)
             need(isinstance(h,str) and SHA.fullmatch(h),"快照校验值无效。")
+        omitted=s.get("omitted",{})
+        need(isinstance(omitted,dict),"快照清理记录无效。")
+        for rid,entries in omitted.items():
+            need(re.fullmatch(r"[a-f0-9]{20}",rid or "") and isinstance(entries,dict),"快照清理记录无效。")
+            for h,record in entries.items():
+                need(SHA.fullmatch(h or "") and isinstance(record,dict) and
+                     type(record.get("bytes")) is int and record["bytes"]>0 and
+                     isinstance(record.get("at"),(int,float)),"快照清理记录无效。")
     return data
 
 
@@ -247,6 +256,27 @@ def restore(lib,backup,destination):
         for p in (destination/"rooms").glob("*/conversation.db"):
             for sub in ("artifacts","checkpoints","exports"):
                 (p.parent/sub).mkdir(exist_ok=True)
+        # A retained snapshot may intentionally omit large file objects while
+        # preserving their immutable history rows. Mark those rows only in the
+        # independent restored copy so the UI reports "removed" rather than
+        # implying an unexplained loss. The content-addressed snapshot itself
+        # remains byte-for-byte unchanged.
+        for rid,entries in snap.get("omitted",{}).items():
+            path=destination/"rooms"/rid/"conversation.db"
+            need(path.is_file() and path.resolve()==path,"清理记录对应的会话数据库缺失。")
+            with database(path) as db:
+                need(get(db,"room",{}).get("id")==rid,"清理记录与会话编号不匹配。")
+                registered=roots(db)
+                for h,record in entries.items():
+                    versions=[row[0] for row in db.execute("SELECT id FROM versions WHERE hash=? ORDER BY id",(h,))]
+                    need(versions and not (path.parent/"artifacts"/"blobs"/h[:2]/h).exists(),
+                         "清理记录与快照内的版本历史不匹配。")
+                    key="storage:"+h
+                    entry={"mode":"removed","at":record["at"],"bytes":record["bytes"],
+                           "roots":registered,"versions":versions}
+                    prior=get(db,key)
+                    need(not prior or prior==entry,"恢复库已有冲突的存储记录。")
+                    put(db,key,entry)
     return destination
 
 
@@ -286,6 +316,7 @@ def _plan(cfg,data):
     info={"path":cfg["path"],"keep":cfg["keep"],"count":len(snaps),
           "bytes":usage+sum(_object(_root(cfg),h).stat().st_size for h in unused-set(sizes)),
           "saved":max(0,logical-usage),"remove":len(drop),"reclaim":reclaim,
+          "omitted":len({h for s in snaps.values() for room in s.get("omitted",{}).values() for h in room}),
           "latest":max((s["at"] for s in snaps.values()),default=0),
           "proof":fingerprint(dumps([cfg,data,current,sorted(unused)]))}
     return info,drop,unused

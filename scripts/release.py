@@ -24,10 +24,10 @@ ROOT_FILES=("VERSION LICENSE README.md AI_SETUP.md CHANGELOG.md .gitignore .gita
             "uninstall.ps1 Install.cmd Open-Panel.cmd Open-Panel.ps1").split()
 COMPONENTS={
     "core":"__init__ __main__ access assignment background batches adapters appview backups base capabilities context creation native desktop agenda intent delivery doctor editing files history hooks host lifecycle "
-           "alerts assets coordination generated links maintenance mcp pairing presence recovery relay review schema service spaces store "
+           "alerts assets coordination generated links maintenance mcp pairing presence recovery relay review schema service spaces store storage retention "
            "updates upgrade volumes win_notice workbench workflow",
     "scripts":"assemble benchmark check_pair deploy release verify_host",
-    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff test_workbench test_volumes test_generated test_execution",
+    "tests":"__init__ support test_workflow test_backups test_history test_maintenance test_transport test_spaces test_creation test_agenda test_suggestions test_docs test_editing test_background test_batches test_quiet test_links test_reliability test_pairing test_lean test_handoff test_workbench test_volumes test_generated test_execution test_storage",
 }
 OTHERS="""scripts/publish.ps1
 ui/embed.js

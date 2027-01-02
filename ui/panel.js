@@ -95,7 +95,7 @@ async function transport(path,params,manual){
   if(action==='watch')watchController=controller;
   let cancelled=false;
   if(action==='watch')controller.signal.addEventListener('abort',()=>{cancelled=watchController!==controller},{once:true});
-  const ms=['storageApply','backupConfigure','backupClean'].includes(action)?1800000:
+  const ms=['storageAnalyze','storageClean','storageApply','backupConfigure','backupClean'].includes(action)?1800000:
       ['watch','list','pairLink','snapshot'].includes(action)?30000:120000;
   const timer=setTimeout(()=>controller.abort(),ms);
   try{

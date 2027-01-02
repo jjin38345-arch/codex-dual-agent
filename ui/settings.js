@@ -28,8 +28,8 @@ async function settingsPage(group=settingsGroup){
   const nav='<div class="settingsbar"><div class="sectiontabs">'+Object.entries(groups).map(([id,title])=>
     btn('group',title,id,id===group?'selected':'')).join('')+'</div><input id="filterSettings" type="search" aria-label="搜索设置" placeholder="搜索设置…"></div>';
   const storage='<section class="settingslist" data-group="storage">'+
+    storageRows(s)+
     setting('本地存储位置',folderText(s.data),btn('location','更改位置'))+
-    setting('共享归档',s.rooms+' 个空间 · 数据与附件约 '+bytes(s.bytes))+
     setting('迁移保护',s.busy?'正在使用文件或执行任务，请在空闲时迁移。':'复制校验后再切换目录。旧目录会保留，私有历史不会上传。',tag('已开启'))+
     backupRows(s.backup)+
     (s.previous?setting('上次存储位置',folderText(s.previous)):'')+'</section>';
@@ -51,6 +51,16 @@ async function settingsPage(group=settingsGroup){
     setting('工作台记录','系统不支持通知、开启勿扰或后台已退出时，请回到工作台查看最新进度。旧提醒不会集中补发。',
       btn('notifications','提醒记录'))+'</section>';
   paint($('view'),'<div class="settingspage">'+nav+storage+updates+notice+'</div>',{reset:true});
+  $('smartStorage').onchange=async e=>{
+    const target=e.target,enabled=target.checked;
+    target.disabled=true;
+    try{
+      await api('storagePolicy',{policy:enabled?'smart':'manual'});
+      await settingsPage('storage');
+      inform(enabled?'空闲时自动精简':'仅在你确认后精简');
+    }catch(error){target.checked=!enabled;report(error)}
+    finally{target.disabled=false}
+  };
   $('userAlerts').onchange=async e=>{
     const enabled=e.target.checked;
     try{await api('notificationPrefs',{enabled});inform(enabled?'已开启系统提醒':'仅保留工作台记录')}
@@ -74,4 +84,57 @@ async function settingsPage(group=settingsGroup){
 async function setPrefs(values){
   await api('updatePrefs',values);
   await settingsPage('updates');
+}
+
+function storageRows(s){
+  const b=s.backup,smart=s.policy==='smart',last=s.last||{};
+  const available=s.disk?.free==null?'空间暂不可用':'磁盘剩余 '+bytes(s.disk.free);
+  const lastCheck=last.at?'上次'+(last.manual?'精简':'检查')+' '+dt(last.at)+
+    (last.freed?' · 已释放 '+bytes(last.freed):'')+(last.skipped?' · 跳过 '+last.skipped+' 份':''):'尚未检查';
+  return '<div class="setting capacity"><div><small>共享库与升级备份</small><strong>'+
+    bytes(s.bytes+(b?.bytes||0))+'</strong><p>'+s.rooms+' 个会话 · 共享库 '+bytes(s.bytes)+
+    (b?.error?' · 备份未计入':' · 升级备份 '+bytes(b?.bytes||0))+'</p><small class="'+(s.disk?.low?'capacity-low':'')+'">'+
+    (s.disk?.low?'可用空间偏低 · ':'')+available+'</small></div><div class="actions">'+
+    btn('analyzeStorage','分析空间','','primary')+'</div></div>'+
+    setting('智能精简',(smart?'空闲时自动核对已验收的大文件和生成物。':'仅检查，精简前由你确认。')+
+      '原件一致才移除会话副本，保留版本和哈希。\n'+lastCheck,
+      '<label class="toggle"><input id="smartStorage" type="checkbox" aria-label="智能精简" '+(smart?'checked':'')+'><span></span></label>')+
+    (b?.omitted?setting('历史清理记录',b.omitted+' 份已确认永久移除的内容无法从快照恢复。保留版本号和校验值。'):'');
+}
+function storageBreakdown(title,rows,total){
+  if(!rows.length)return '';
+  return '<section class="capacity-list"><h3>'+title+'</h3>'+rows.map(row=>
+    '<div class="capacity-line"><b>'+esc(row.name)+'</b><span>'+bytes(row.bytes)+'</span>'+
+    '<meter aria-label="'+esc(row.name)+' 占用" min="0" max="'+Math.max(1,total)+'" value="'+row.bytes+'"></meter>'+
+    '<small>'+(row.reclaim?'可省 '+bytes(row.reclaim):row.busy?'已保护':'保留')+'</small></div>').join('')+'</section>';
+}
+function storageDetails(s){
+  const counts=Object.entries(s.reasons).map(([title,n])=>esc(title)+' · '+n);
+  return '<div class="capacity-summary"><small>可释放空间</small><strong>'+bytes(s.reclaim)+'</strong><p>'+
+    s.eligible+' / '+s.count+' 份会话副本可精简 · '+s.indexed+' 份已仅存索引</p></div>'+
+    storageBreakdown('按项目',s.projects,s.bytes)+storageBreakdown('按文件类型',s.types,s.bytes)+
+    '<details class="capacity-check"><summary>保留原因与核对结果</summary><p class="hint">'+counts.join('<br>')+'</p>'+
+    '<p class="hint">过期暂存 '+s.cache+' 份（'+bytes(s.cacheBytes)+'），无引用对象 '+s.unreferenced+' 份（'+bytes(s.unreferencedBytes)+
+    '），缺少副本 '+s.missing+' 份，无法识别 '+s.unknown+' 项。以上仅列出，不自动删除。'+
+    (s.vaultError?'升级备份未能完成检查。':'')+'</p></details>'+
+    '<p class="hint">仅移除与项目原件一致的会话副本。保留原件、聊天、版本信息和升级快照。原件若再变化，仅凭索引无法恢复旧内容。</p>';
+}
+async function analyzeStorage(){
+  const marker=waiting;
+  dialog('分析本地存储','<p role="status" id="capacityCheck">正在核对文件归属、验收记录与 SHA-256。大文件可能需要一些时间。</p>');
+  const target=$('capacityCheck');
+  try{
+    const data=await api('storageAnalyze');
+    if(marker!==waiting||!$('dialog').open||target!==$('capacityCheck'))return;
+    dialog('空间分析',storageDetails(data),data.eligible?'精简 '+bytes(data.reclaim):'完成',async()=>{
+      if(!data.eligible)return;
+      $('ok').textContent='正在复核…';
+      const result=await api('storageClean',{confirm:true,proof:data.proof});
+      if(tab==='settings')await settingsPage('storage');
+      dialog('精简完成','<div class="capacity-summary"><small>已释放空间</small><strong>'+bytes(result.freed)+
+        '</strong><p>已精简 '+result.removed+' 份副本'+(result.skipped?'，跳过 '+result.skipped+' 份。部分文件占用、引用或版本已变化，请重新分析。':'。')+'</p></div>');
+    });
+  }catch(error){
+    if(target===$('capacityCheck'))dialog('暂时无法分析','<p>'+esc(error.message)+'</p>'+btn('analyzeStorage','重新分析','','primary'));
+  }
 }

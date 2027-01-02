@@ -116,7 +116,9 @@ function renderHome(reset=false){
     '<p>连接 Codex 和 Antigravity 后，在任一端发出协作指令。</p><div class="actions">'+lineButton('pair','','新建共享会话','plus','primary')+
     (lib.rooms.some(r=>r.state==='archived')?btn('showArchived','查看已归档'):'')+'</div></section>';
   const list=rows.length||boardQuery?top+'<section class="projects card">'+(rows.map(projectLine).join('')||empty('没有匹配的项目'))+'</section>':'';
-  paint($('view'),'<div class="board">'+picker+(boardRows.length?card+list:welcome)+'</div>',{reset});
+  const low=lib.storageLow?'<div class="capacity-low storage-alert" role="status">'+glyph('wait')+
+    '<span>共享库磁盘空间偏低，建议核对可精简的副本。</span>'+btn('group','本地存储','storage','quiet')+'</div>':'';
+  paint($('view'),'<div class="board">'+low+picker+(boardRows.length?card+list:welcome)+'</div>',{reset});
   if($('boardSearch'))$('boardSearch').oninput=e=>{if(!e.isComposing){boardQuery=e.target.value;renderHome()}};
 }
 function issueGroup(key,all=false){

@@ -122,6 +122,8 @@ def classify(db, index):
 
 def board(lib, previous=None):
     view={"rooms":catalog(lib,classify),"version":__version__,"spaceMenu":True,"data":str(lib.root)}
+    from .storage import warning
+    view["storageLow"]=warning(lib.root)["low"]
     stamp=fingerprint(dumps(view))[:24]
     return {"unchanged":True} if previous==stamp else {**view,"signature":stamp}
 
@@ -226,7 +228,11 @@ def project(lib,op,args):
         meta=get(db,"room")
         check(meta,args)
         if op=="libraryPage":
-            return library_page(db,args)
+            page=library_page(db,args)
+            if page["section"]=="versions":
+                from .storage import annotate
+                annotate(db,lib.path(rid),page["items"])
+            return page
         view=args.get("view","tasks")
         need(view in ("tasks","chat","library"),"请选择项目视图。")
         meta.update(seq=current_seq(db),access=grants(db),connection=pairing.snapshot(db,index))

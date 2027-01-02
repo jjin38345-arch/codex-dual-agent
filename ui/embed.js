@@ -12,7 +12,7 @@ window.dualEmbed=(()=>{
     const id=++index;
     return new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{pending.delete(id);reject(failed('宿主响应超时。'))},
-        ['storageApply','backupClean','backupConfigure'].includes(params?.arguments?.action)?1800000:
+        ['storageAnalyze','storageClean','storageApply','backupClean','backupConfigure'].includes(params?.arguments?.action)?1800000:
         ['pairRepair','pairCheck','pairDeliver'].includes(params?.arguments?.action)?90000:
         method==='ui/initialize'||params?.name==='room_center'?12000:45000);
       pending.set(id,{resolve,reject,timer});
@@ -42,7 +42,7 @@ window.dualEmbed=(()=>{
     }
   });
   async function connect(){
-    if(!starting)starting=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.4.1'},appCapabilities:{}})
+    if(!starting)starting=rpc('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Dual Agent',version:'4.4.2'},appCapabilities:{}})
       .then(async info=>{
         document.documentElement.dataset.theme=info.hostContext?.theme||'';
         send({method:'ui/notifications/initialized',params:{}});
