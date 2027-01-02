@@ -1,6 +1,8 @@
 """Local content-addressed snapshots. Never link or write through a live file."""
 from contextlib import closing
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import os
+import stat
 import re
 import shutil
 import sqlite3
@@ -280,12 +282,39 @@ def restore(lib,backup,destination):
     return destination
 
 
-def _sizes(cfg,data):
+def _display_sizes(root, refs, pending):
+    # Pending objects may already have been removed after an interrupted
+    # cleanup. Every referenced object, however, must still be present.
+    sizes = {}
+    wanted = refs | pending
+    if wanted:
+        with os.scandir(root/"objects") as entries:
+            for entry in entries:
+                if entry.name in wanted:
+                    info = entry.stat(follow_symlinks=False)
+                    need(stat.S_ISREG(info.st_mode) and not getattr(info,"st_file_attributes",0) & 0x400
+                         and info.st_nlink<=1,
+                         "备份对象类型异常，请核对备份位置。")
+                    sizes[entry.name] = info.st_size
+        need(refs<=sizes.keys(), "备份缺失，请先检查备份位置。")
+    return sizes
+
+
+def _sizes(cfg,data,*,display=False):
     root=_root(cfg)
     snaps=data["snapshots"]
-    sizes={h:_object(root,h).stat().st_size for h in _refs(snaps)}
+    refs=_refs(snaps)
+    pending=set(data.get("pending",[]))-refs
+    if display:
+        sizes=_display_sizes(root,refs,pending)
+    else:
+        sizes={h:_object(root,h).stat().st_size for h in refs}
+        for h in pending:
+            p=_object(root,h)
+            if p.is_file():
+                sizes[h]=p.stat().st_size
     logical=sum(sizes[h] for s in snaps.values() for h in s["hashes"].values())
-    return sizes,logical
+    return sizes,max(0,logical-sum(sizes[h] for h in refs))
 
 
 def _current():
@@ -294,9 +323,9 @@ def _current():
     return record.get("backup","")
 
 
-def _plan(cfg,data):
+def _plan(cfg,data,*,display=False):
     snaps=data["snapshots"]
-    sizes,logical=_sizes(cfg,data)
+    sizes,saved=_sizes(cfg,data,display=display)
     ordered=sorted(snaps,key=lambda k:snaps[k]["at"],reverse=True)
     current=_current()
     if current in ordered:
@@ -305,26 +334,18 @@ def _plan(cfg,data):
     keep=ordered[:cfg["keep"]]
     drop=ordered[cfg["keep"]:]
     unused=set(sizes)-_refs({k:snaps[k] for k in keep})
-    # A previous cleanup may have stopped after committing the smaller index.
-    pending=set(data.get("pending",[]))
-    for h in pending-set(sizes):
-        p=_object(_root(cfg),h)
-        if p.is_file():
-            unused.add(h)
-    reclaim=sum(_object(_root(cfg),h).stat().st_size for h in unused)
-    usage=sum(sizes.values())
+    reclaim=sum(sizes[h] for h in unused)
     info={"path":cfg["path"],"keep":cfg["keep"],"count":len(snaps),
-          "bytes":usage+sum(_object(_root(cfg),h).stat().st_size for h in unused-set(sizes)),
-          "saved":max(0,logical-usage),"remove":len(drop),"reclaim":reclaim,
+          "bytes":sum(sizes.values()),"saved":saved,"remove":len(drop),"reclaim":reclaim,
           "omitted":len({h for s in snaps.values() for room in s.get("omitted",{}).values() for h in room}),
           "latest":max((s["at"] for s in snaps.values()),default=0),
           "proof":fingerprint(dumps([cfg,data,current,sorted(unused)]))}
     return info,drop,unused
 
 
-def overview(lib):
+def overview(lib,*,display=False):
     cfg=settings(lib)
-    return _plan(cfg,_catalog(cfg))[0]
+    return _plan(cfg,_catalog(cfg),display=display)[0]
 
 
 def _validate_pointers(data):

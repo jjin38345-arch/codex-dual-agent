@@ -49,7 +49,7 @@ function beginNavigation(id,next,options={}){
   });
   document.title=$('pageTitle').textContent+' · Dual Agent';
   drawSpaces();
-  loading();
+  if(next!=='settings')loading();
   if(document.activeElement===document.body)$('pageTitle').focus({preventScroll:true});
 }
 async function home(reason=''){
@@ -131,7 +131,7 @@ function header(){
   attention(warnings.join(' '));
 }
 async function refresh(bottom=false,reset=false){
-  if(!rid)return tab==='settings'?settingsPage():home();
+  if(!rid)return tab==='settings'?reloadSetting(settingsGroup):home();
   const draw=++drawing;
   const current=space(rid);
   if(!current)return home();
@@ -271,7 +271,7 @@ async function action(op,key){
   if(op==='refresh'){
     $('refresh').classList.add('turn');
     try{
-      if(tab==='settings')return await settingsPage();
+      if(tab==='settings')return refreshSettings();
       await loadSpaces();
       if(rid&&room)await refresh();else if(rid)await choose(rid,tab);else renderHome();
     }finally{setTimeout(()=>$('refresh').classList.remove('turn'),300)}
@@ -290,6 +290,7 @@ async function action(op,key){
   }
   if(op==='roots')return editRoom(rid);
   if(op==='group')return settingsPage(key);
+  if(op==='reloadSetting')return reloadSetting(key);
   if(op==='analyzeStorage')return analyzeStorage();
   if(op==='backupSettings'){
     const b=sysInfo.backup;
@@ -299,7 +300,7 @@ async function action(op,key){
       '保存设置',async a=>{
         $('ok').textContent='正在校验…';
         const result=await api('backupConfigure',{target:a.target.trim(),keep:Number(a.keep),confirm:true,proof:b.proof});
-        await settingsPage('storage');
+        await reloadSetting('storage');
         if(result.warning)dialog('备份位置已更改','<p>'+esc(result.warning)+'</p>');
       });
     $('dialogform').elements.target.value=folderText(b.path);
@@ -311,7 +312,7 @@ async function action(op,key){
     dialog('清理过期快照','<p>将清理 '+b.remove+' 份过期快照，预计释放 '+bytes(b.reclaim)+'。</p><p class="hint">仅移除不再使用的备份数据。保留当前回滚快照、原生聊天、项目文件及共享会话。</p>','确认清理',async()=>{
       $('ok').textContent='正在校验…';
       const result=await api('backupClean',{confirm:true,proof:b.proof});
-      await settingsPage('storage');
+      await reloadSetting('storage');
       dialog('清理完成','<p>已清理 '+result.removed+' 份快照，释放 '+bytes(result.freed)+'。</p>');
     });
     return;
@@ -325,7 +326,7 @@ async function action(op,key){
         dialog('确认迁移','<p>当前　'+esc(folderText(preview.data))+'</p><p>迁移至　'+esc(folderText(preview.target))+'</p><p class="hint">'+preview.rooms+' 个空间，约 '+bytes(preview.bytes)+'。完成前请勿退出。</p>','迁移并校验',async()=>{
           $('ok').textContent='迁移中…';
           const result=await api('storageApply',{source:preview.data,target:preview.target,confirm:true});
-          lib.data=result.data;await settingsPage('storage');
+          lib.data=result.data;await reloadSetting('storage');
           dialog('迁移完成','<p>已切换到 '+esc(folderText(result.data))+'</p><p class="hint">已校验 '+result.files+' 个文件，原目录保留。</p>');
         });
       });
@@ -335,14 +336,13 @@ async function action(op,key){
   }
   if(op==='checkUpdate'){
     inform('正在核对 GitHub 发布与本地安装包…');
-    const result=await api('updateCheck');
-    if(tab==='settings')await settingsPage('updates');
+    const result=await saveSetting('updates','updateCheck',{});
     return inform(result.message);
   }
   if(op==='applyUpdate'){
     const c=updateInfo.candidate;
     return dialog('更新到 '+c.version,'<p>来源　'+esc(c.source==='local'?folderText(updateInfo.localDir):updateInfo.repo)+'</p><p class="minor">SHA-256　'+esc(c.sha)+'</p><p>将备份并更新两个插件。完成后请重新加载插件，并按宿主提示核对钩子变更。</p>','安装更新',async()=>{
-      await api('updateApply',{confirm:true,sha:c.sha});
+      await saveSetting('updates','updateApply',{confirm:true,sha:c.sha});
       dialog('已启动更新','<p>更新进程将在本机校验安装包并备份。请稍后重新打开设置查看结果。</p>');
     });
   }

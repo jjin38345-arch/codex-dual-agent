@@ -135,7 +135,7 @@ async function reconnect(manual){
       window.sidecar.auth.requestCredentialRefresh();
     await endpoint('/api/list',{},manual);
     if(!lib)return home();
-    if(!room)return tab==='settings'?settingsPage():home();
+    if(!room)return tab==='settings'?refreshSettings():home();
     const id=rid;
     await loadSpaces();
     if(id!==rid)return;

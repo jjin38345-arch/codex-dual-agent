@@ -10,31 +10,23 @@ function bytes(value){
   return value.toFixed(i===0?0:i<3?1:2)+' '+units[i];
 }
 function backupRows(b){
-  if(!b||b.error)return setting('升级备份',b?.error||'请重新加载新版服务。',btn('refresh','刷新'));
+  if(!b||b.error)return setting('升级备份',b?.error||'请重新加载新版服务。',btn('reloadSetting','刷新','storage'));
   const recent=b.latest?' · 最近备份 '+dt(b.latest):' · 下次升级时创建';
   return setting('共享库快照',b.count+' 份 · 占用 '+bytes(b.bytes)+' · 去重节省 '+bytes(b.saved)+recent,tag('保留 '+b.keep+' 份'))+
     setting('备份位置',folderText(b.path),btn('backupSettings','备份设置'))+
     setting('过期快照','可清理 '+b.remove+' 份 · 预计释放 '+bytes(b.reclaim)+'。始终保留当前回滚所需的快照。安装成功后自动清理。',
       b.remove||b.reclaim?btn('backupClean','立即清理'):tag('无需清理'));
 }
-async function settingsPage(group=settingsGroup){
-  settingsGroup=group;
-  beginNavigation('','settings');
-  const [storageInfo,releaseInfo,alerts]=await Promise.all([api('storage'),api('updates'),api('notificationPrefs')]);
-  if(tab!=='settings')return;
-  sysInfo=storageInfo;updateInfo=releaseInfo;
-  const s=sysInfo,u=updateInfo,c=u.candidate;
-  const groups={storage:'本地存储',updates:'版本与更新',alerts:'智能提醒'};
-  const nav='<div class="settingsbar"><div class="sectiontabs">'+Object.entries(groups).map(([id,title])=>
-    btn('group',title,id,id===group?'selected':'')).join('')+'</div><input id="filterSettings" type="search" aria-label="搜索设置" placeholder="搜索设置…"></div>';
-  const storage='<section class="settingslist" data-group="storage">'+
-    storageRows(s)+
+function storageMarkup(s){
+  return storageRows(s)+
     setting('本地存储位置',folderText(s.data),btn('location','更改位置'))+
     setting('迁移保护',s.busy?'正在使用文件或执行任务，请在空闲时迁移。':'复制校验后再切换目录。旧目录会保留，私有历史不会上传。',tag('已开启'))+
     backupRows(s.backup)+
-    (s.previous?setting('上次存储位置',folderText(s.previous)):'')+'</section>';
-  const updates='<section class="settingslist" data-group="updates">'+
-    setting('Dual Agent　v'+u.version,'GitHub · '+u.repo,btn('checkUpdate','↻ 检查更新','','quiet'))+
+    (s.previous?setting('上次存储位置',folderText(s.previous)):'');
+}
+function updatesMarkup(u){
+  const c=u.candidate;
+  return setting('Dual Agent　v'+u.version,'GitHub · '+u.repo,btn('checkUpdate','↻ 检查更新','','quiet'))+
     setting('更新渠道','稳定版只接收正式版本。测试版包含预发布版本，切换渠道不会降级。',
       '<select id="channel" aria-label="更新渠道">'+options({stable:'稳定版 (Stable)',beta:'测试版 (Beta)'})+'</select>')+
     setting('启动时自动检查更新','启用后每 12 小时最多检查一次公开版本。不会自动安装或发送聊天内容。',
@@ -43,47 +35,156 @@ async function settingsPage(group=settingsGroup){
     setting('最近检查',u.checked?dt(u.checked)+'　'+u.message:'尚未检查。请点击上方检查更新。')+
     (c?setting('可用版本 v'+c.version,(c.source==='local'?'本地包':'GitHub Releases')+' · '+bytes(c.size)+'\n'+c.notes,
       btn('applyUpdate','一键更新到 '+c.version,'','primary')):'')+
-    (u.job?.detail?setting('更新状态',u.job.detail,btn('group','刷新','updates')):'')+'</section>';
-  const notice='<section class="settingslist" data-group="alerts">'+
-    setting('系统提醒','仅在需要你决定、出现无法自动恢复的问题或主任务首次验收通过时提醒。不会给聊天发指令。',
+    (u.job?.detail?setting('更新状态',u.job.detail,btn('reloadSetting','刷新','updates')):'');
+}
+function noticeMarkup(alerts){
+  return setting('系统提醒','仅在需要你决定、出现无法自动恢复的问题或主任务首次验收通过时提醒。不会给聊天发指令。',
       '<label class="toggle"><input id="userAlerts" aria-label="系统提醒" type="checkbox" '+(alerts.enabled?'checked':'')+'><span></span></label>')+
     setting('隐私','系统横幅不显示项目名称、对话内容和路径。点击提醒只打开当前记录。')+
     setting('工作台记录','系统不支持通知、开启勿扰或后台已退出时，请回到工作台查看最新进度。旧提醒不会集中补发。',
-      btn('notifications','提醒记录'))+'</section>';
-  paint($('view'),'<div class="settingspage">'+nav+storage+updates+notice+'</div>',{reset:true});
+      btn('notifications','提醒记录'));
+}
+const settingGroups={storage:'本地存储',updates:'版本与更新',alerts:'智能提醒'};
+const settingCalls={storage:'storage',updates:'updates',alerts:'notificationPrefs'};
+const settingQuery=()=>$('filterSettings').value.trim().toLowerCase();
+function selectSettings(group){
+  settingsGroup=group;
+  $('filterSettings').value='';
+  for(const button of $('view').querySelectorAll('[data-do="group"]')){
+    const current=button.dataset.key===group;
+    button.classList.toggle('selected',current);
+    button.setAttribute('aria-pressed',String(current));
+  }
+  filterSettings();
+  $('view').scrollTop=0;
+}
+function filterSettings(){
+  const text=settingQuery();
+  let matches=0;
+  for(const section of $('view').querySelectorAll('.settingslist')){
+    const group=section.dataset.group;
+    if(!text&&group!==settingsGroup){section.hidden=true;continue}
+    // Search covers all three sections. Opening one section on its own
+    // never waits for, or starts, a scan of an unrelated section.
+    if(!section.dataset.state)reloadSetting(group);
+    let n=0;
+    for(const row of section.querySelectorAll('.setting')){
+      row.hidden=!!text&&['ready','saving'].includes(section.dataset.state)&&!row.textContent.toLowerCase().includes(text);
+      if(!row.hidden)n++;
+    }
+    section.hidden=!!text&&!n;
+    matches+=n;
+  }
+  $('noSettings').hidden=!text||matches>0;
+}
+function settingsPage(group=settingsGroup){
+  if(tab==='settings'&&$('filterSettings')){
+    if($('dialog').open)$('dialog').close();
+    hideDrawer();
+    selectSettings(group);
+    return;
+  }
+  navRun++;
+  beginNavigation('','settings');
+  const nav='<div class="settingsbar"><div class="sectiontabs">'+Object.entries(settingGroups).map(([id,title])=>
+    btn('group',title,id,'')).join('')+'</div><input id="filterSettings" type="search" aria-label="搜索设置" placeholder="搜索设置…"></div>';
+  const sections=Object.keys(settingGroups).map(id=>'<section class="settingslist" id="settings-'+id+
+    '" data-group="'+id+'" hidden></section>').join('');
+  paint($('view'),'<div class="settingspage">'+nav+sections+
+    '<p id="noSettings" class="empty" role="status" hidden>没有匹配的设置</p></div>',{reset:true});
+  $('filterSettings').oninput=filterSettings;
+  selectSettings(group);
+}
+function refreshSettings(){
+  if(!$('filterSettings'))return settingsPage();
+  for(const section of $('view').querySelectorAll('.settingslist')){
+    if(section.dataset.state==='saving')continue;
+    if(section.hidden&&!settingQuery()){
+      settingsRuns.delete(section);
+      delete section.dataset.state;
+    }
+    else reloadSetting(section.dataset.group);
+  }
+}
+function showSetting(group,result){
+  const section=$('settings-'+group);
+  if(group==='storage'){
+    sysInfo=result;
+    section.innerHTML=storageMarkup(result);
+    bindStorage();
+  }else if(group==='alerts'){
+    section.innerHTML=noticeMarkup(result);
+    bindAlerts();
+  }else{
+    updateInfo=result;
+    section.innerHTML=updatesMarkup(result);
+    bindUpdates(result);
+  }
+  section.dataset.state='ready';
+}
+const settingsRuns=new WeakMap();
+async function reloadSetting(group){
+  const section=$('settings-'+group);
+  if(!section||tab!=='settings'||section.dataset.state==='saving')return;
+  const run={};
+  settingsRuns.set(section,run);
+  const valid=()=>tab==='settings'&&section.isConnected&&settingsRuns.get(section)===run;
+  section.dataset.state='loading';
+  section.innerHTML='<div class="setting" role="status"><p>正在读取'+settingGroups[group]+'…</p></div>';
+  try{
+    const result=await api(settingCalls[group]);
+    if(!valid())return;
+    showSetting(group,result);
+  }catch(error){
+    if(!valid()||error.stale)return;
+    section.dataset.state='error';
+    section.innerHTML=setting('暂时无法读取'+settingGroups[group],error.message,btn('reloadSetting','重试',group));
+  }
+  filterSettings();
+}
+async function saveSetting(group,action,values){
+  const section=$('settings-'+group);
+  if(section.dataset.state!=='ready')throw new Error('请等当前设置保存完成。');
+  section.dataset.state='saving';
+  const controls=section.querySelectorAll('input,select,button');
+  for(const control of controls)control.disabled=true;
+  try{
+    const result=await api(action,values);
+    if(section.isConnected){
+      showSetting(group,group==='storage'?{...sysInfo,...result}:result);
+      filterSettings();
+    }
+    return result;
+  }finally{
+    section.dataset.state='ready';
+    for(const control of controls)control.disabled=false;
+  }
+}
+function bindStorage(){
   $('smartStorage').onchange=async e=>{
     const target=e.target,enabled=target.checked;
-    target.disabled=true;
     try{
-      await api('storagePolicy',{policy:enabled?'smart':'manual'});
-      await settingsPage('storage');
+      await saveSetting('storage','storagePolicy',{policy:enabled?'smart':'manual'});
       inform(enabled?'空闲时自动精简':'仅在你确认后精简');
     }catch(error){target.checked=!enabled;report(error)}
-    finally{target.disabled=false}
   };
-  $('userAlerts').onchange=async e=>{
-    const enabled=e.target.checked;
-    try{await api('notificationPrefs',{enabled});inform(enabled?'已开启系统提醒':'仅保留工作台记录')}
-    catch(error){e.target.checked=!enabled;report(error)}
-  };
-  function filter(text){
-    for(const section of $('view').querySelectorAll('.settingslist')){
-      let n=0;
-      for(const row of section.querySelectorAll('.setting')){
-        row.hidden=!!text&&!row.textContent.toLowerCase().includes(text.toLowerCase());if(!row.hidden)n++;
-      }
-      section.hidden=text?!n:section.dataset.group!==group;
-    }
-  }
-  filter('');
-  $('filterSettings').oninput=e=>filter(e.target.value.trim());
-  $('channel').value=u.channel;
-  $('channel').onchange=e=>setPrefs({channel:e.target.value}).catch(error=>inform(error.message));
-  $('autoCheck').onchange=e=>setPrefs({autoCheck:e.target.checked}).catch(error=>inform(error.message));
 }
-async function setPrefs(values){
-  await api('updatePrefs',values);
-  await settingsPage('updates');
+function bindAlerts(){
+  $('userAlerts').onchange=async e=>{
+    const target=e.target,enabled=target.checked;
+    try{
+      await saveSetting('alerts','notificationPrefs',{enabled});
+      inform(enabled?'已开启系统提醒':'仅保留工作台记录');
+    }catch(error){target.checked=!enabled;report(error)}
+  };
+}
+function bindUpdates(u){
+  $('channel').value=u.channel;
+  $('channel').onchange=e=>setPrefs({channel:e.target.value}).catch(error=>{e.target.value=u.channel;report(error)});
+  $('autoCheck').onchange=e=>setPrefs({autoCheck:e.target.checked}).catch(error=>{e.target.checked=u.autoCheck;report(error)});
+}
+function setPrefs(values){
+  return saveSetting('updates','updatePrefs',values);
 }
 
 function storageRows(s){
@@ -130,7 +231,7 @@ async function analyzeStorage(){
       if(!data.eligible)return;
       $('ok').textContent='正在复核…';
       const result=await api('storageClean',{confirm:true,proof:data.proof});
-      if(tab==='settings')await settingsPage('storage');
+      if(tab==='settings')await reloadSetting('storage');
       dialog('精简完成','<div class="capacity-summary"><small>已释放空间</small><strong>'+bytes(result.freed)+
         '</strong><p>已精简 '+result.removed+' 份副本'+(result.skipped?'，跳过 '+result.skipped+' 份。部分文件占用、引用或版本已变化，请重新分析。':'。')+'</p></div>');
     });

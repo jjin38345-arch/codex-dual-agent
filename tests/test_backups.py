@@ -29,6 +29,40 @@ class Backups(RoomTest):
     def clean(self,info):
         return panel(self.lib,"backupClean",dict(proof=info["proof"],confirm=True))
 
+    def test_storage_panel_reads_directory_entries_only(self):
+        from core.maintenance import library_info
+        for i in range(24):
+            self.file.with_name(str(i)).write_bytes(bytes([i])*256)
+        self.create(1)
+        self.file.write_bytes(b"second")
+        self.create(2)
+        self.file.with_name("temp-wal").write_bytes(b"ignored")
+        (self.lib.root/"other").write_bytes(b"ignored")
+        full=library_info(self.lib)
+        with patch("core.maintenance.relative_files",side_effect=AssertionError("full walk")), \
+             patch("core.backups._object",side_effect=AssertionError("per-object resolution")), \
+             patch("core.backups.digest",side_effect=AssertionError("content hash")):
+            quick=panel(self.lib,"storage",{})
+        self.assertEqual({key:quick[key] for key in full},full)
+        self.assertGreater(quick["backup"]["reclaim"],0)
+        with patch("core.backups._display_sizes",side_effect=AssertionError("display in cleanup")), \
+             patch("core.maintenance._display_size",side_effect=AssertionError("display in migration")):
+            self.assertEqual(storage_preview(self.lib,str(self.base/"move"))["bytes"],full["bytes"])
+            self.assertEqual(self.clean(quick["backup"])["freed"],full["backup"]["reclaim"])
+
+    def test_storage_panel_rejects_missing_objects_and_changed_data(self):
+        self.create(1)
+        self.file.write_bytes(b"new")
+        self.create(2)
+        obj=b._root(b.settings(self.lib))/"objects"/digest(self.file)
+        obj.write_bytes(b"bad")
+        quick=panel(self.lib,"storage",{})["backup"]
+        self.assertRaises(Problem,self.clean,quick)
+        self.assertTrue(obj.exists())
+        obj.unlink()
+        self.assertIn("error",panel(self.lib,"storage",{})["backup"])
+        self.assertRaises(OSError,self.clean,quick)
+
     def test_retention_and_stale_preview(self):
         self.config(keep=2)
         a=self.create(1)
@@ -166,6 +200,8 @@ class Backups(RoomTest):
         info=b.overview(self.lib)
         self.assertEqual(info["count"],1)
         self.assertGreater(info["reclaim"],0)
+        with patch("core.backups._object",side_effect=AssertionError("slow pending scan")):
+            self.assertEqual(panel(self.lib,"storage",{})["backup"],info)
         self.clean(info)
         self.assertEqual(b.overview(self.lib)["reclaim"],0)
 

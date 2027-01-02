@@ -19,6 +19,9 @@ from .base import (Problem, app_args, atomic, data_root, dumps, get, home, need,
 from .files import digest
 from .host import owner
 
+LIBRARY_PARTS = ("registry.db", "settings.json", "rooms", "exports")
+DB_SIDECARS = ("-wal", "-shm", "-journal")
+
 
 def folder(value):
     need(isinstance(value,str) and bool(value.strip()), "请输入文件夹的绝对路径")
@@ -37,14 +40,14 @@ def folder(value):
 
 def relative_files(root, *, legacy=False):
     # Only known storage areas are migrated. Never ingest a sibling project.
-    for sub in ("registry.db","settings.json","rooms","exports")+(("backups",) if legacy else ()):
+    for sub in LIBRARY_PARTS+(("backups",) if legacy else ()):
         top=root/sub
         if not top.exists():
             continue
         need(top.resolve()==top and not top.is_symlink(),"归档中含有重定向路径")
         for p in ([top] if top.is_file() else top.rglob("*")):
             need(p.resolve()==p and not p.is_symlink(),"归档中含有重定向路径")
-            if not p.is_file() or p.name.endswith(("-wal","-shm","-journal")):
+            if not p.is_file() or p.name.endswith(DB_SIDECARS):
                 continue
             yield p.relative_to(root)
 
@@ -62,14 +65,37 @@ def busy(lib):
     return ""
 
 
-def library_info(lib):
+def _display_size(root):
+    """Estimate visible storage from directory entries, never for migration or deletion."""
+    total = 0
+    stack = [root]
+    while stack:
+        folder_path = stack.pop()
+        with os.scandir(folder_path) as entries:
+            for entry in entries:
+                if folder_path == root and entry.name not in LIBRARY_PARTS:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                need(not stat.S_ISLNK(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400,
+                     "共享库中存在重定向路径，请核对存储目录")
+                if stat.S_ISDIR(info.st_mode):
+                    stack.append(Path(entry.path))
+                elif stat.S_ISREG(info.st_mode) and not entry.name.endswith(DB_SIDECARS):
+                    total += info.st_size
+    return total
+
+
+def library_info(lib, *, display=False):
     from .backups import overview
     try:
-        backup=overview(lib)
+        backup=overview(lib, display=display)
     except (ValueError,TypeError,KeyError,OverflowError,OSError,sqlite3.Error) as exc:
         backup={"error":str(exc) if isinstance(exc,Problem) else "备份位置或清单异常。请检查磁盘和备份目录。"}
-    paths=list(relative_files(lib.root))
-    return {"data":str(lib.root),"rooms":len(lib.list(True)),"bytes":sum((lib.root/p).stat().st_size for p in paths),
+    size = _display_size(lib.root) if display else sum((lib.root/p).stat().st_size for p in relative_files(lib.root))
+    return {"data":str(lib.root),"rooms":len(lib.list(True)),"bytes":size,
             "backup":backup,"busy":busy(lib),"previous":read_json(home()/"location.json",{}).get("previous","")}
 
 
@@ -189,7 +215,9 @@ def maintenance(lib,name,a):
         return manage(lib,name,a)
     if name=="storage":
         from .storage import overview
-        return {**library_info(lib),**overview(lib)}
+        # Only this read-only panel action uses directory metadata. Preview,
+        # migration, and backup operations always perform their own checks.
+        return {**library_info(lib, display=True),**overview(lib)}
     if name=="storagePreview":
         return storage_preview(lib,a.get("target"))
     if name=="storageApply":
